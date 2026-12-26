@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NUC140 Web Serial Oscilloscope</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header / Connection Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="status-dot" title="Disconnected"></span>
+        <div>
+          <h1>NUC140 Oscilloscope</h1>
+          <p class="subtitle">UART1 (PB4/PB5) · ADC6 (PA.6) · 12-bit 0–4095</p>
+        </div>
+      </div>
+
+      <div class="connection-controls">
+        <div class="field-inline">
+          <label for="baud-select">Baud</label>
+          <select id="baud-select">
+            <option value="9600">9600</option>
+            <option value="38400">38400</option>
+            <option value="57600">57600</option>
+            <option value="115200" selected>115200 (NUC140)</option>
+            <option value="230400">230400</option>
+            <option value="460800">460800</option>
+            <option value="921600">921600</option>
+          </select>
+        </div>
+
+        <button id="btn-connect" class="btn btn-primary">Connect Serial</button>
+        <button id="btn-demo" class="btn btn-secondary">Demo Signal</button>
+
+        <div class="divider-v"></div>
+
+        <button id="btn-run-stop" class="btn btn-run" disabled>RUN</button>
+        <button id="btn-clear" class="btn btn-ghost">Clear</button>
+        <button id="btn-export-csv" class="btn btn-ghost" title="Download captured samples as CSV">CSV</button>
+        <button id="btn-export-png" class="btn btn-ghost" title="Save scope screenshot as PNG">PNG</button>
+      </div>
+    </header>
+
+    <!-- Secure Context / Web Serial Compatibility Banner -->
+    <div id="compat-banner" class="compat-banner hidden"></div>
+
+    <!-- Main Content: Scope Canvas + Right Control Sidebar -->
+    <main class="workspace">
+      <section class="scope-column">
+        <!-- Live Measurement Strip -->
+        <div class="measure-bar" id="measure-bar">
+          <div class="meas-card">
+            <span class="meas-label">Vpp</span>
+            <span class="meas-value" id="meas-vpp">--</span>
+          </div>
+          <div class="meas-card">
+            <span class="meas-label">Vmin</span>
+            <span class="meas-value" id="meas-vmin">--</span>
+          </div>
+          <div class="meas-card">
+            <span class="meas-label">Vmax</span>
+            <span class="meas-value" id="meas-vmax">--</span>
+          </div>
+          <div class="meas-card">
+            <span class="meas-label">Vavg</span>
+            <span class="meas-value" id="meas-vavg">--</span>
+          </div>
+          <div class="meas-card">
+            <span class="meas-label">Vrms</span>
+            <span class="meas-value" id="meas-vrms">--</span>
+          </div>
+          <div class="meas-card">
+            <span class="meas-label">Freq</span>
+            <span class="meas-value" id="meas-freq">--</span>
+          </div>
+          <div class="meas-card">
+            <span class="meas-label">Duty</span>
+            <span class="meas-value" id="meas-duty">--</span>
+          </div>
+          <div class="meas-card">
+            <span class="meas-label">Rate</span>
+            <span class="meas-value" id="meas-rate">0 S/s</span>
+          </div>
+        </div>
+
+        <!-- Canvas Viewport -->
+        <div class="canvas-wrap" id="canvas-wrap">
+          <canvas id="scope-canvas"></canvas>
+          <div class="canvas-overlay-tl">
+            <span class="pill" id="badge-timebase">20 ms/div</span>
+            <span class="pill" id="badge-vdiv">0.50 V/div</span>
+            <span class="pill" id="badge-trig">TRIG: AUTO ↑ 1.65 V</span>
+          </div>
+          <div class="canvas-overlay-tr">
+            <span class="pill pill-state" id="badge-state">IDLE</span>
+          </div>
+          <div class="cursor-readout hidden" id="cursor-readout"></div>
+        </div>
+
+        <!-- Bottom Status & Serial Monitor Drawer -->
+        <div class="monitor-panel">
+          <div class="monitor-header">
+            <div class="monitor-stats">
+              <span>Port: <strong id="stat-port">None</strong></span>
+              <span>Samples: <strong id="stat-samples">0</strong></span>
+              <span>Dropped: <strong id="stat-dropped">0</strong></span>
+              <span>Latest: <strong id="stat-latest">--</strong></span>
+            </div>
+            <button id="btn-toggle-console" class="btn btn-xs btn-ghost">Show Raw UART</button>
+          </div>
+          <pre id="serial-console" class="serial-console hidden"></pre>
+        </div>
+      </section>
+
+      <!-- Right Sidebar Controls -->
+      <aside class="controls-panel">
+        <!-- Demo Signal Controls (visible when Demo is active or available) -->
+        <div class="panel-group" id="demo-group">
+          <h2>Demo Waveform</h2>
+          <div class="control-row">
+            <label for="demo-wave">Shape</label>
+            <select id="demo-wave">
+              <option value="sine" selected>Sine Wave</option>
+              <option value="square">PWM Square (50%)</option>
+              <option value="pwm25">PWM Pulse (25%)</option>
+              <option value="triangle">Triangle Wave</option>
+              <option value="sawtooth">Sawtooth</option>
+            </select>
+          </div>
+          <div class="control-row">
+            <label for="demo-freq">Freq (Hz)</label>
+            <input id="demo-freq" type="number" min="1" max="450" step="1" value="50" />
+          </div>
+          <div class="control-row">
+            <label for="demo-amp">Amp (Vpp)</label>
+            <input id="demo-amp" type="number" min="0.1" max="3.3" step="0.1" value="2.6" />
+          </div>
+          <div class="control-row">
+            <label for="demo-noise">Noise</label>
+            <input id="demo-noise" type="range" min="0" max="200" step="5" value="20" />
+          </div>
+        </div>
+
+        <!-- Horizontal / Timebase -->
+        <div class="panel-group">
+          <h2>Horizontal</h2>
+          <div class="control-row">
+            <label for="time-div">Time / Div</label>
+            <select id="time-div">
+              <option value="2">2 ms/div</option>
+              <option value="5">5 ms/div</option>
+              <option value="10">10 ms/div</option>
+              <option value="20" selected>20 ms/div</option>
+              <option value="50">50 ms/div</option>
+              <option value="100">100 ms/div</option>
+              <option value="200">200 ms/div</option>
+              <option value="500">500 ms/div</option>
+            </select>
+          </div>
+          <div class="control-row">
+            <label for="sample-rate">Sample Rate (Hz)</label>
+            <input id="sample-rate" type="number" min="10" max="200000" step="100" value="1000" title="Matches PWM0 interrupt rate in examples/oscilloscope.c (1 kHz)" />
+          </div>
+          <div class="control-row">
+            <label for="horiz-pos">Trigger Pos</label>
+            <input id="horiz-pos" type="range" min="0.05" max="0.95" step="0.05" value="0.25" />
+          </div>
+        </div>
+
+        <!-- Vertical / ADC Scale -->
+        <div class="panel-group">
+          <h2>Vertical (CH1 · PA.6)</h2>
+          <div class="control-row">
+            <label for="v-div">Scale / Div</label>
+            <select id="v-div">
+              <option value="0.1">0.10 V/div</option>
+              <option value="0.2">0.20 V/div</option>
+              <option value="0.5" selected>0.50 V/div</option>
+              <option value="1.0">1.00 V/div</option>
+              <option value="2.0">2.00 V/div</option>
+            </select>
+          </div>
+          <div class="control-row">
+            <label for="v-offset">Offset (V)</label>
+            <input id="v-offset" type="range" min="-3.3" max="3.3" step="0.05" value="-1.65" />
+          </div>
+          <div class="control-row">
+            <label for="vref">Vref (V)</label>
+            <input id="vref" type="number" min="1.0" max="5.5" step="0.05" value="3.30" />
+          </div>
+          <div class="control-row">
+            <label for="unit-mode">Units</label>
+            <select id="unit-mode">
+              <option value="volts" selected>Volts (V)</option>
+              <option value="counts">Raw ADC (0–4095)</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button id="btn-fit" class="btn btn-xs btn-secondary">Auto Fit</button>
+            <button id="btn-reset-v" class="btn btn-xs btn-ghost">0–3.3V</button>
+          </div>
+        </div>
+
+        <!-- Trigger -->
+        <div class="panel-group">
+          <h2>Trigger</h2>
+          <div class="control-row">
+            <label for="trig-mode">Mode</label>
+            <select id="trig-mode">
+              <option value="auto" selected>Auto</option>
+              <option value="normal">Normal</option>
+              <option value="single">Single</option>
+            </select>
+          </div>
+          <div class="control-row">
+            <label for="trig-edge">Edge</label>
+            <select id="trig-edge">
+              <option value="rising" selected>Rising ↑</option>
+              <option value="falling">Falling ↓</option>
+            </select>
+          </div>
+          <div class="control-row">
+            <label for="trig-level">Level (<span id="trig-level-label">1.65 V</span>)</label>
+            <input id="trig-level" type="range" min="0" max="3.3" step="0.01" value="1.65" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-trig-50" class="btn btn-xs btn-secondary">50% Level</button>
+          </div>
+        </div>
+
+        <!-- Display & Cursors -->
+        <div class="panel-group">
+          <h2>Display &amp; Cursors</h2>
+          <div class="control-row">
+            <label for="trace-style">Trace</label>
+            <select id="trace-style">
+              <option value="vectors" selected>Vectors</option>
+              <option value="dots">Dots</option>
+              <option value="both">Vectors + Dots</option>
+            </select>
+          </div>
+          <div class="control-row checkbox-row">
+            <label for="chk-persist">Persistence</label>
+            <input id="chk-persist" type="checkbox" />
+          </div>
+          <div class="control-row checkbox-row">
+            <label for="chk-cursors">Cursors (A/B)</label>
+            <input id="chk-cursors" type="checkbox" />
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
