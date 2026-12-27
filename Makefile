@@ -7,10 +7,25 @@ EXAMPLE    ?= LedBlinking
 SOURCE     ?= examples/$(EXAMPLE).c
 # Add helper/driver files with EXTRA_SRCS="rtos.c $(BSP)/StdDriver/src/gpio.c".
 EXTRA_SRCS ?=
+# Auto-enable FreeRTOS when $(SOURCE) includes FreeRTOS.h (override with RTOS=0 or RTOS=1).
+RTOS       ?= $(if $(shell grep -l 'FreeRTOS\.h' "$(SOURCE)" 2>/dev/null),1,0)
+# Auto-enable oscilloscope probe when $(SOURCE) includes scope.h (override with SCOPE=0 or SCOPE=1).
+SCOPE      ?= $(if $(shell grep -l 'scope\.h' "$(SOURCE)" 2>/dev/null),1,0)
 OPT        ?= -O0
 SWD_SPEED  ?= 1000
 
-SRCS    := $(SOURCE) $(EXTRA_SRCS)
+RTOS_SRCS := \
+	rtos/FreeRTOS/tasks.c \
+	rtos/FreeRTOS/list.c \
+	rtos/FreeRTOS/queue.c \
+	rtos/FreeRTOS/portable/GCC/ARM_CM0/port.c \
+	rtos/FreeRTOS/portable/GCC/ARM_CM0/portasm.c \
+	rtos/FreeRTOS/portable/MemMang/heap_4.c \
+	rtos/freertos_support.c
+RTOS_OBJS := $(addprefix $(BUILD)/, $(RTOS_SRCS:.c=.o))
+SCOPE_SRCS := drivers/scope.c
+
+SRCS    := $(sort $(SOURCE) $(EXTRA_SRCS) $(if $(filter 1,$(RTOS)),$(RTOS_SRCS)) $(if $(filter 1,$(SCOPE)),$(SCOPE_SRCS)))
 PROGRAM := $(basename $(notdir $(SOURCE)))
 
 # Map every .c path to a mirrored object path inside $(BUILD)/ so same-named files don't collide
@@ -51,7 +66,7 @@ LDFLAGS := --gc-sections -z noexecstack -T $(BUILD)/NUC100.ld -Map=$(BUILD)/$(PR
 OPENOCD_FLAGS := -f interface/nulink.cfg -f target/numicro.cfg -c "adapter speed $(SWD_SPEED)"
 
 ALL_EXAMPLE_SRCS := $(sort $(wildcard examples/*.c))
-ALL_C_SRCS       := $(ALL_EXAMPLE_SRCS) $(sort $(wildcard rtos/*.c startup/*.c)) $(DEVICE)/Source/system_NUC100Series.c
+ALL_C_SRCS       := $(ALL_EXAMPLE_SRCS) $(sort $(wildcard drivers/*.c rtos/*.c startup/*.c)) $(DEVICE)/Source/system_NUC100Series.c
 
 .PHONY: all flash reset debug-server disasm size all-examples compile_commands scope clean help
 
@@ -114,7 +129,7 @@ debug-server:
 	$(OPENOCD) $(OPENOCD_FLAGS)
 
 # Build shared runtime once, then build every example in parallel
-all-examples: $(BUILD)/system.o $(BUILD)/startup_support.o $(BUILD)/startup.o $(BUILD)/NUC100.ld
+all-examples: $(BUILD)/system.o $(BUILD)/startup_support.o $(BUILD)/startup.o $(RTOS_OBJS) $(BUILD)/NUC100.ld
 	@printf '%s\n' $(ALL_EXAMPLE_SRCS) | xargs -P $(NPROC) -I {} $(MAKE) --no-print-directory OPT="$(OPT)" SOURCE={} all
 
 compile_commands: compile_commands.json
@@ -147,7 +162,7 @@ help:
 	@echo "  compile_commands Generate compile_commands.json for IDE/clangd"
 	@echo "  scope            Serve Web Serial Oscilloscope on localhost:$(SCOPE_PORT)"
 	@echo "  clean            Remove $(BUILD)/"
-	@echo "Options: EXAMPLE=$(EXAMPLE) | SOURCE=$(SOURCE) | OPT=$(OPT) | SWD_SPEED=$(SWD_SPEED) | SCOPE_PORT=$(SCOPE_PORT)"
+	@echo "Options: EXAMPLE=$(EXAMPLE) | SOURCE=$(SOURCE) | RTOS=$(RTOS) | OPT=$(OPT) | SWD_SPEED=$(SWD_SPEED) | SCOPE_PORT=$(SCOPE_PORT)"
 
 clean:
 	rm -rf $(BUILD)

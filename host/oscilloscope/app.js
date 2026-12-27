@@ -16,9 +16,14 @@
     btnConnect: document.getElementById('btn-connect'),
     btnDemo: document.getElementById('btn-demo'),
     btnRunStop: document.getElementById('btn-run-stop'),
+    btnCursors: document.getElementById('btn-cursors'),
     btnClear: document.getElementById('btn-clear'),
     btnExportCsv: document.getElementById('btn-export-csv'),
     btnExportPng: document.getElementById('btn-export-png'),
+    btnMinimize: document.getElementById('btn-minimize'),
+    btnMaximize: document.getElementById('btn-maximize'),
+    btnRestoreFloat: document.getElementById('btn-restore-float'),
+    appShell: document.querySelector('.app-shell'),
     compatBanner: document.getElementById('compat-banner'),
 
     measVpp: document.getElementById('meas-vpp'),
@@ -86,6 +91,8 @@
   let displayTriggered = false;
   let persistHistory = [];
   let lastTriggerSampleSeq = 0;
+  let lastTriggerTimeMs = 0;
+  let skipFirstSerialLine = false;
 
   // Connection state
   let serialPort = null;
@@ -103,7 +110,26 @@
 
   // Console state
   let consoleVisible = false;
+  let viewMode = 'normal'; // 'normal' | 'minimized' | 'maximized'
   const consoleLines = [];
+
+  function setViewMode(nextMode) {
+    viewMode = viewMode === nextMode ? 'normal' : nextMode;
+    el.appShell.classList.toggle('scope-minimized', viewMode === 'minimized');
+    el.appShell.classList.toggle('scope-maximized', viewMode === 'maximized');
+    el.btnMinimize.classList.toggle('active', viewMode === 'minimized');
+    el.btnMaximize.classList.toggle('active', viewMode === 'maximized');
+    el.btnMinimize.textContent = viewMode === 'minimized' ? 'Restore' : 'Minimize';
+    el.btnMaximize.textContent = viewMode === 'maximized' ? 'Restore' : 'Maximize';
+    el.btnRestoreFloat.classList.toggle('hidden', viewMode === 'normal');
+
+    if (viewMode === 'minimized' && !consoleVisible) {
+      consoleVisible = true;
+      el.serialConsole.classList.remove('hidden');
+      el.btnToggleConsole.textContent = 'Hide Raw UART';
+    }
+    requestAnimationFrame(renderScope);
+  }
 
   // Scope Settings
   const settings = {
@@ -114,7 +140,7 @@
     vOffset: -1.65,
     vref: 3.3,
     unitMode: 'volts',
-    trigMode: 'auto',
+    trigMode: 'roll',
     trigEdge: 'rising',
     trigLevelV: 1.65,
     traceStyle: 'vectors',
@@ -128,6 +154,7 @@
     t2: 0.75,
     v1: 0.25,
     v2: 0.75,
+    nextPlace: 't1',
     dragging: null, // 't1' | 't2' | 'v1' | 'v2' | 'trig' | null
   };
 
@@ -204,6 +231,7 @@
     displayTriggered = false;
     persistHistory = [];
     lastTriggerSampleSeq = 0;
+    lastTriggerTimeMs = 0;
     consoleLines.length = 0;
     el.serialConsole.textContent = '';
     updateStatsUI();
@@ -225,12 +253,24 @@
     const available = Math.min(totalSamples, RING_CAPACITY - 2);
     if (available < 4) return;
 
+    // Continuous Roll mode: smoothly streams newest samples without jumping until Freeze is clicked
+    if (settings.trigMode === 'roll') {
+      const count = Math.min(winLen, available);
+      const frame = new Float32Array(count);
+      for (let i = 0; i < count; i++) {
+        frame[i] = readRecentSample(count - 1 - i);
+      }
+      commitFrame(frame, false);
+      setStateBadge('LIVE', 'triggered');
+      return;
+    }
+
     const trigIdxInWin = Math.round(settings.horizPos * (winLen - 1));
     const afterTrigCount = winLen - 1 - trigIdxInWin;
     const beforeTrigCount = trigIdxInWin;
 
     const trigCounts = voltsToCounts(settings.trigLevelV);
-    const hysteresis = Math.max(8, ADC_MAX_COUNTS * 0.01);
+    const hysteresis = Math.max(32, ADC_MAX_COUNTS * 0.02);
     const rising = settings.trigEdge === 'rising';
 
     let foundBackOffset = -1;
@@ -248,13 +288,12 @@
       }
 
       if (rising) {
-        if (prev < trigCounts - hysteresis * 0.25 && curr >= trigCounts) {
-          // Verify earlier slope to suppress single-sample glitches
+        if (prev < trigCounts - hysteresis && curr >= trigCounts) {
           foundBackOffset = back;
           break;
         }
       } else {
-        if (prev > trigCounts + hysteresis * 0.25 && curr <= trigCounts) {
+        if (prev > trigCounts + hysteresis && curr <= trigCounts) {
           foundBackOffset = back;
           break;
         }
@@ -263,6 +302,7 @@
 
     if (foundBackOffset >= 0) {
       lastTriggerSampleSeq = totalSamples - foundBackOffset;
+      lastTriggerTimeMs = performance.now();
       const frame = new Float32Array(winLen);
       for (let i = 0; i < winLen; i++) {
         const offsetFromNewest = foundBackOffset + afterTrigCount - i;
@@ -281,7 +321,14 @@
       return;
     }
 
-    // No new trigger found
+    // No new trigger found on this animation frame:
+    // Hold the last triggered frame briefly (like a real DSO) before falling back to Auto roll
+    const windowMs = settings.timeDivMs * H_DIVS;
+    const autoRollTimeoutMs = Math.max(450, windowMs * 1.5);
+    if (displayTriggered && (performance.now() - lastTriggerTimeMs) < autoRollTimeoutMs) {
+      return;
+    }
+
     if (settings.trigMode === 'auto') {
       const count = Math.min(winLen, available);
       const frame = new Float32Array(count);
@@ -486,8 +533,10 @@
       drawTrace(displaySamples, w, h, dpr, '#38bdf8', true);
     }
 
-    // Trigger Crosshair & Level Line
-    drawTriggerMarkers(w, h, dpr);
+    // Trigger Crosshair & Level Line (hidden in continuous Roll mode)
+    if (settings.trigMode !== 'roll') {
+      drawTriggerMarkers(w, h, dpr);
+    }
 
     // Interactive Cursors
     if (settings.cursors) {
@@ -723,8 +772,9 @@
     const dv = Math.abs(vB - vA);
 
     el.cursorReadout.innerHTML =
-      `T1: ${tA.toFixed(1)} ms · T2: ${tB.toFixed(1)} ms · Δt: <strong>${dtMs.toFixed(2)} ms</strong> (${invDt})<br>` +
-      `V1: ${formatVoltOrCount(vA)} · V2: ${formatVoltOrCount(vB)} · ΔV: <strong>${formatVoltOrCount(dv)}</strong>`;
+      `T1: ${tA.toFixed(1)} ms · T2: ${tB.toFixed(1)} ms · Period (Δt): <strong>${dtMs.toFixed(2)} ms</strong> (${invDt})<br>` +
+      `V1: ${formatVoltOrCount(vA)} · V2: ${formatVoltOrCount(vB)} · ΔV: <strong>${formatVoltOrCount(dv)}</strong>` +
+      ` <span style="opacity:0.7">· click to place ${cursors.nextPlace.toUpperCase()} or drag lines</span>`;
     el.cursorReadout.classList.remove('hidden');
   }
 
@@ -738,12 +788,7 @@
     };
   }
 
-  el.canvas.addEventListener('pointerdown', (evt) => {
-    const { nx, ny, rect } = getCanvasNormPos(evt);
-    const dpr = window.devicePixelRatio || 1;
-    const h = el.canvas.height;
-    const trigNy = voltageToY(settings.trigLevelV, h) / h;
-
+  function findHitCursor(nx, ny, rect, trigNy) {
     if (settings.cursors) {
       const candidates = [
         { key: 't1', dist: Math.abs(nx - cursors.t1) * rect.width },
@@ -751,25 +796,49 @@
         { key: 'v1', dist: Math.abs(ny - cursors.v1) * rect.height },
         { key: 'v2', dist: Math.abs(ny - cursors.v2) * rect.height },
       ].sort((a, b) => a.dist - b.dist);
-
-      if (candidates[0].dist < 14) {
-        cursors.dragging = candidates[0].key;
-        el.canvas.setPointerCapture(evt.pointerId);
-        return;
+      if (candidates[0].dist < 18) {
+        return candidates[0].key;
       }
     }
-
-    if (Math.abs(ny - trigNy) * rect.height < 14 || nx > 0.94) {
-      cursors.dragging = 'trig';
-      el.canvas.setPointerCapture(evt.pointerId);
-      updateTriggerFromNy(ny);
+    if (settings.trigMode !== 'roll' && ((!settings.cursors && Math.abs(ny - trigNy) * rect.height < 14) || nx > 0.94)) {
+      return 'trig';
     }
-    void dpr;
+    return null;
+  }
+
+  el.canvas.addEventListener('pointerdown', (evt) => {
+    const { nx, ny, rect } = getCanvasNormPos(evt);
+    const h = el.canvas.height;
+    const trigNy = voltageToY(settings.trigLevelV, h) / h;
+
+    const hit = findHitCursor(nx, ny, rect, trigNy);
+    if (hit) {
+      cursors.dragging = hit;
+      el.canvas.setPointerCapture(evt.pointerId);
+      if (hit === 'trig') updateTriggerFromNy(ny);
+      return;
+    }
+
+    // When Cursors are enabled, clicking anywhere places T1 / T2 alternately to measure period
+    if (settings.cursors) {
+      cursors[cursors.nextPlace] = nx;
+      cursors.dragging = cursors.nextPlace;
+      cursors.nextPlace = cursors.nextPlace === 't1' ? 't2' : 't1';
+      el.canvas.setPointerCapture(evt.pointerId);
+    }
   });
 
   el.canvas.addEventListener('pointermove', (evt) => {
-    if (!cursors.dragging) return;
-    const { nx, ny } = getCanvasNormPos(evt);
+    const { nx, ny, rect } = getCanvasNormPos(evt);
+    if (!cursors.dragging) {
+      const h = el.canvas.height || 400;
+      const trigNy = voltageToY(settings.trigLevelV, h) / h;
+      const hit = findHitCursor(nx, ny, rect, trigNy);
+      if (hit === 't1' || hit === 't2') el.canvas.style.cursor = 'ew-resize';
+      else if (hit === 'v1' || hit === 'v2' || hit === 'trig') el.canvas.style.cursor = 'ns-resize';
+      else el.canvas.style.cursor = 'crosshair';
+      return;
+    }
     if (cursors.dragging === 't1') cursors.t1 = nx;
     else if (cursors.dragging === 't2') cursors.t2 = nx;
     else if (cursors.dragging === 'v1') cursors.v1 = ny;
@@ -816,6 +885,7 @@
 
       serialPort = port;
       serialClosing = false;
+      skipFirstSerialLine = true;
       sourceMode = 'serial';
       clearBuffer();
       setRunning(true);
@@ -855,6 +925,10 @@
           for (let i = 0; i < lines.length; i++) {
             const trimmed = lines[i].trim();
             if (!trimmed) continue;
+            if (skipFirstSerialLine) {
+              skipFirstSerialLine = false;
+              continue; // Discard potentially truncated fragment at stream attach
+            }
             if (/^\d{1,4}$/.test(trimmed)) {
               const sample = parseInt(trimmed, 10);
               if (sample >= 0 && sample <= ADC_MAX_COUNTS) {
@@ -998,11 +1072,18 @@
   // --- UI State & Control Sync ---
   function setRunning(isRunning) {
     running = isRunning;
-    el.btnRunStop.textContent = running ? 'RUN' : 'STOP';
-    el.btnRunStop.classList.toggle('stopped', !running);
+    el.btnRunStop.textContent = running ? 'Freeze' : (sourceMode === 'none' ? 'Freeze' : 'Resume');
+    el.btnRunStop.classList.toggle('stopped', !running && sourceMode !== 'none');
     if (!running && sourceMode !== 'none') {
-      setStateBadge('STOPPED', 'stopped');
+      setStateBadge('FROZEN', 'stopped');
     }
+  }
+
+  function setCursorsEnabled(enabled) {
+    settings.cursors = Boolean(enabled);
+    el.chkCursors.checked = settings.cursors;
+    el.btnCursors.classList.toggle('active', settings.cursors);
+    el.btnCursors.textContent = settings.cursors ? 'Cursors ON' : 'Cursors';
   }
 
   function setStateBadge(text, cls) {
@@ -1018,7 +1099,9 @@
 
     const arrow = settings.trigEdge === 'rising' ? '↑' : '↓';
     const trigStr = formatVoltOrCount(settings.trigLevelV);
-    el.badgeTrig.textContent = `TRIG: ${settings.trigMode.toUpperCase()} ${arrow} ${trigStr}`;
+    el.badgeTrig.textContent = settings.trigMode === 'roll'
+      ? 'MODE: ROLL (LIVE)'
+      : `TRIG: ${settings.trigMode.toUpperCase()} ${arrow} ${trigStr}`;
     el.trigLevelLabel.textContent = trigStr;
   }
 
@@ -1115,9 +1198,32 @@
   el.btnRunStop.addEventListener('click', () => {
     setRunning(!running);
   });
+  el.btnCursors.addEventListener('click', () => {
+    setCursorsEnabled(!settings.cursors);
+  });
   el.btnClear.addEventListener('click', clearBuffer);
   el.btnExportCsv.addEventListener('click', exportCsv);
   el.btnExportPng.addEventListener('click', exportPng);
+  el.btnMinimize.addEventListener('click', () => setViewMode('minimized'));
+  el.btnMaximize.addEventListener('click', () => setViewMode('maximized'));
+  el.btnRestoreFloat.addEventListener('click', () => setViewMode('normal'));
+
+  window.addEventListener('keydown', (evt) => {
+    const tag = evt.target && evt.target.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (evt.code === 'Space' && !el.btnRunStop.disabled) {
+      evt.preventDefault();
+      setRunning(!running);
+    } else if (evt.key === 'c' || evt.key === 'C') {
+      setCursorsEnabled(!settings.cursors);
+    } else if (evt.key === 'Escape' && viewMode !== 'normal') {
+      setViewMode('normal');
+    } else if (evt.key === 'f' || evt.key === 'F') {
+      setViewMode('maximized');
+    } else if (evt.key === 'm' || evt.key === 'M') {
+      setViewMode('minimized');
+    }
+  });
 
   el.btnToggleConsole.addEventListener('click', () => {
     consoleVisible = !consoleVisible;
@@ -1127,11 +1233,15 @@
 
   el.timeDiv.addEventListener('change', () => {
     settings.timeDivMs = parseFloat(el.timeDiv.value) || 20;
+    lastTriggerSampleSeq = 0;
+    displayTriggered = false;
     updateBadges();
   });
 
   el.sampleRate.addEventListener('change', () => {
     settings.sampleRateHz = Math.max(10, parseFloat(el.sampleRate.value) || 1000);
+    lastTriggerSampleSeq = 0;
+    displayTriggered = false;
     updateBadges();
   });
 
@@ -1213,7 +1323,7 @@
   });
 
   el.chkCursors.addEventListener('change', () => {
-    settings.cursors = el.chkCursors.checked;
+    setCursorsEnabled(el.chkCursors.checked);
   });
 
   // Handle physical USB-UART unplug

@@ -1,6 +1,7 @@
 #include "NUC100Series.h"
 #include "FreeRTOS.h"
 #include "task.h"
+#include "scope.h"
 
 void SYS_Clock_Init()
 {
@@ -37,7 +38,7 @@ static void BlinkTask1(void *pvParameters)
         PC -> DOUT ^= (0x01UL << 12);
         
         //milliseconds to ticks
-        vTaskDelay(pdMS_TO_TICKS(10));
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
 
@@ -47,7 +48,7 @@ static void BlinkTask2(void *pvParameters)
     for(;;)
     {
         PC -> DOUT ^= (0x01UL << 13);
-        vTaskDelay(pdMS_TO_TICKS(5));
+        vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
 
@@ -75,7 +76,9 @@ void GPIO_Init()
 int main()
 {
     SYS_Clock_Init();
-    GPIO_Init();
+    GPIO_Init(); 
+    Scope_Init();
+
     xTaskCreate(BlinkTask1,"BlinkTask1",128, NULL , 1, NULL );
     xTaskCreate(BlinkTask2,"BlinkTask2",128, NULL , 2, NULL );
     vTaskStartScheduler();

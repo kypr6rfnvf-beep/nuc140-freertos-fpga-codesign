@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NUC140 Web Serial Oscilloscope</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -37,10 +37,16 @@
 
         <div class="divider-v"></div>
 
-        <button id="btn-run-stop" class="btn btn-run" disabled>RUN</button>
+        <button id="btn-run-stop" class="btn btn-run" title="Freeze / Resume waveform (Space)" disabled>Freeze</button>
+        <button id="btn-cursors" class="btn btn-ghost" title="Toggle period/voltage measurement lines (C)">Cursors</button>
         <button id="btn-clear" class="btn btn-ghost">Clear</button>
         <button id="btn-export-csv" class="btn btn-ghost" title="Download captured samples as CSV">CSV</button>
         <button id="btn-export-png" class="btn btn-ghost" title="Save scope screenshot as PNG">PNG</button>
+
+        <div class="divider-v"></div>
+
+        <button id="btn-minimize" class="btn btn-ghost" title="Minimize scope canvas (M)">Minimize</button>
+        <button id="btn-maximize" class="btn btn-ghost" title="Maximize scope canvas (F / Esc)">Maximize</button>
       </div>
     </header>
 
@@ -96,6 +102,7 @@
           </div>
           <div class="canvas-overlay-tr">
             <span class="pill pill-state" id="badge-state">IDLE</span>
+            <button id="btn-restore-float" class="btn btn-xs btn-ghost hidden" title="Restore normal layout (Esc)">Restore</button>
           </div>
           <div class="cursor-readout hidden" id="cursor-readout"></div>
         </div>
@@ -210,7 +217,8 @@
           <div class="control-row">
             <label for="trig-mode">Mode</label>
             <select id="trig-mode">
-              <option value="auto" selected>Auto</option>
+              <option value="roll" selected>Roll (Live)</option>
+              <option value="auto">Auto (Trigger)</option>
               <option value="normal">Normal</option>
               <option value="single">Single</option>
             </select>
@@ -255,6 +263,6 @@
     </main>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
