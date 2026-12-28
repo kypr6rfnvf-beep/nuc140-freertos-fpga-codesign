@@ -14,6 +14,10 @@
 #define configTOTAL_HEAP_SIZE                   4096
 #define configUSE_16_BIT_TICKS                  0
 
+/* Synchronization: enables xSemaphoreCreateMutex() with priority inheritance
+ * to prevent priority inversion when tasks share resources. */
+#define configUSE_MUTEXES                       1
+
 /* Hooks & debug checks (expanded in later chunks) */
 #define configUSE_IDLE_HOOK                     0
 #define configUSE_TICK_HOOK                     0

@@ -28,6 +28,33 @@ python3 host/check_telemetry.py
 
 ---
 
+## Chunk 5.1 – 5.2: Priority Inversion & Mutex Priority Inheritance
+
+![Chunk 5.2 Mutex Priority Inheritance Timeline](docs/images/chunk_5_2_mutex.png)
+
+*(Editable source diagram: [docs/chunk_5_2_mutex.drawio](docs/chunk_5_2_mutex.drawio) · Before/after comparison: [docs/images/chunk_5_1_priority_inversion.png](docs/images/chunk_5_1_priority_inversion.png))*
+
+### Why the Mutex Fixes Priority Inversion (5-Line Notes)
+1. **Binary Semaphore bug ([examples/Chunk_5.1.c](examples/Chunk_5.1.c)):** `LowPriorityTask` (prio `1`) holds the binary semaphore while `HighPriorityTask` (prio `3`) blocks waiting on it at `5 ms`.
+2. Because a binary semaphore has no owner, `MediumPriorityTask` (prio `2`) preempts `Low` at `10 ms` and hogs the CPU for `100 ms`, stalling `High` (`~105 ms` HIGH pulse on `PC.12`).
+3. **Mutex fix ([examples/Chunk_5.2.c](examples/Chunk_5.2.c)):** Enabling `configUSE_MUTEXES 1` in [include/FreeRTOSConfig.h](include/FreeRTOSConfig.h) and swapping to `xSemaphoreCreateMutex()` tracks the lock's owning task.
+4. The instant `High` blocks on `xLockMutex` at `5 ms`, FreeRTOS **temporarily boosts `Low` to priority `3`** (Priority Inheritance) so `Medium` (`2 < 3`) cannot preempt it.
+5. `Low` finishes its `20 ms` work on time, releases `xLockMutex` (dropping back to prio `1`), and `High` runs immediately—cutting the blocking pulse from **`~105 ms` down to `~15 ms`**.
+
+### Build, Flash & Probe (`PC.12` → `PA.6`)
+```sh
+# Before fix (Binary Semaphore, ~105 ms HIGH pulse)
+make EXAMPLE=Chunk_5.1 flash
+
+# After fix (Mutex with Priority Inheritance, ~15 ms HIGH pulse)
+make EXAMPLE=Chunk_5.2 flash
+
+# Open Web Serial Oscilloscope
+make scope
+```
+
+---
+
 ## Other Tools & Examples
 
 - **Web Serial Oscilloscope:** See [host/oscilloscope/README.md](host/oscilloscope/README.md) (`make scope`).
@@ -37,4 +64,6 @@ python3 host/check_telemetry.py
   - `Chunk_3.2.c` — Deferred ISR processing & latency measurement with a Binary Semaphore (`PC.12` / `PC.13`)
   - `Chunk_3.4.c` — Deferred ISR processing & latency measurement with Direct Task Notifications (`vTaskNotifyGiveFromISR`)
   - `Chunk_4.1.c` — Structured 32-frame telemetry queue (`timestamp + sample + seq_id`) over `UART1`
+  - `Chunk_5.1.c` — 3-task priority inversion demo with Binary Semaphore (`PC.12` scope pulse)
+  - `Chunk_5.2.c` — Priority inheritance fix using FreeRTOS Mutex (`configUSE_MUTEXES 1`)
   - `oscilloscope.c` — ADC + PDMA ping-pong oscilloscope stream
