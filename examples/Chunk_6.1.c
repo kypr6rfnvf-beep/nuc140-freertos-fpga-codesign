@@ -1,5 +1,9 @@
 #include "NUC100Series.h"
 #include "system_NUC100Series.h"
+#include "FreeRTOS.h"
+#include "task.h"
+
+static TaskHandle_t xMonitorTask = NULL;
 
 void SYS_Clock_Init()
 {
@@ -118,6 +122,86 @@ void UART1_SendUInt(uint32_t val)
     UART1_SendString(&buf[idx]);
 }
 
+void TMR0_IRQHandler()
+{
+    BaseType_t xHighPriorityTaskWoken = pdFALSE;
+    if(TIMER0 -> TISR & (0x01UL << 0))
+    {
+        TIMER0 -> TISR = (0x01UL << 0);
+        if(xMonitorTask != NULL)
+        {
+            vTaskNotifyGiveFromISR(xMonitorTask , &xHighPriorityTaskWoken);
+            portYIELD_FROM_ISR(xHighPriorityTaskWoken);
+        }
+    }
+}
+
+void Timer0_Init()
+{
+    //Unlock system Registers
+    SYS -> REGWRPROT = 0x59;
+    SYS -> REGWRPROT = 0x16;
+    SYS -> REGWRPROT = 0x88;
+
+    //Enable Timer Gate Clock
+    CLK -> APBCLK |= (0x01UL << 2);
+
+    //Configure Core clock as Timer Clock
+    CLK -> CLKSEL1 = (CLK -> CLKSEL1 & ~(0x07UL << 8)) | (0x02UL << 8);
+
+    //Lock System Registers
+    SYS -> REGWRPROT = 0x00;
+
+    //Clear Stale TISR register
+    TIMER0 -> TISR = (0x01UL << 0);
+
+    //Reset Prescale Counter and Counter Control Register
+    TIMER0 -> TCSR = (0x01UL << 26);
+    while(TIMER0 -> TCSR & (0x01UL << 26));
+
+    /*
+    1. Prescale as 47
+    2. Mode as Periodic Mode
+    3. Enable Timer Interrupt
+    */
+   TIMER0 -> TCSR = (47UL << 0) | (0x01UL << 27) | (0x01UL << 29);
+
+   TIMER0->TCMPR = 100000UL;
+
+   NVIC_SetPriority(TMR0_IRQn, 1);
+   NVIC_ClearPendingIRQ(TMR0_IRQn);
+   NVIC_EnableIRQ(TMR0_IRQn);
+
+   TIMER0 -> TCSR |= (0x01UL << 30);
+
+}
+
+
+void MonitorTask(void * pvParameters)
+{
+    (void) pvParameters;
+    Timer0_Init();
+    for(;;)
+    {
+        if(ulTaskNotifyTake(pdTRUE, portMAX_DELAY) > 0UL)
+        {
+            uint32_t stackFreeBytes = (uint32_t)uxTaskGetStackHighWaterMark(NULL) * 4UL;
+            uint32_t heapFree = (uint32_t)xPortGetFreeHeapSize();
+            uint32_t heapMin = (uint32_t)xPortGetMinimumEverFreeHeapSize();
+
+            UART1_SendString("stack_hwm=");
+            UART1_SendUInt(stackFreeBytes);
+            UART1_SendString(" B, heap_free=");
+            UART1_SendUInt(heapFree);
+            UART1_SendString(" B, heap_min=");
+            UART1_SendUInt(heapMin);
+            UART1_SendString(" B\r\n");
+
+            PC -> DOUT ^= (0x01UL << 12);
+        }
+    }
+}
+
 
 int main()
 {
@@ -126,6 +210,12 @@ int main()
     GPIO_Init();
     UART1_Init();
     UART1_SendString("Chunk 6.1 boot\r\n");
+
+    //Create Monitor Task
+    xTaskCreate(MonitorTask,"MonitorTask",128,NULL,1,&xMonitorTask);
+    
+    //Start Scheduler
+    vTaskStartScheduler();
     while(1)
     {
         
