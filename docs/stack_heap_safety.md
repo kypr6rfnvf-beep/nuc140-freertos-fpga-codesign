@@ -1,18 +1,18 @@
-# Chunk 6.1 Study Guide: FreeRTOS Stack Overflow, Heap Exhaustion & Hooks (NUC140 Cortex-M0)
+# Stack & Heap Safety Study Guide: Stack Overflow, Heap Exhaustion & Hooks (NUC140 Cortex-M0)
 
 > **Target Platform:** Nuvoton NUC140 (ARM Cortex-M0 @ 48 MHz PLL)  
 > **RTOS Configuration (`include/FreeRTOSConfig.h`):** Preemptive scheduler, `1000 Hz` tick, `4096 B` total heap (`heap_4.c`), `configMINIMAL_STACK_SIZE = 64` words (`256 B`).
 
 ---
 
-## 1. Why Chunk 6.1 Matters
+## 1. Why Stack & Heap Safety Matters
 
 On a small microcontroller with **4 KB of FreeRTOS heap** and **no MMU (Memory Management Unit)**, two bugs can corrupt memory silently without crashing immediately:
 
 1. **Stack Overflow:** A task uses more stack than it was given in `xTaskCreate()`, overwriting adjacent heap structures, other tasks' stacks, or global variables.
 2. **Heap Exhaustion (Out of Memory / OOM):** `xTaskCreate()`, `xQueueCreate()`, or `pvPortMalloc()` fails to find a large enough free block in the `4096`-byte `heap_4` pool and returns `NULL`.
 
-Chunk 6.1 turns on FreeRTOS's built-in detection hooks and runtime headroom monitors so these failures are **caught loudly and deterministically** instead of turning into random crashes minutes later.
+This module turns on FreeRTOS's built-in detection hooks and runtime headroom monitors so these failures are **caught loudly and deterministically** instead of turning into random crashes minutes later.
 
 ---
 
@@ -101,9 +101,9 @@ A **hook** is a callback function defined by your application that the FreeRTOS 
 | `configUSE_TICK_HOOK` | `vApplicationTickHook(void)` | Inside every `1 ms` (`1000 Hz`) SysTick ISR | Ultra-short non-blocking periodic counters (keep `0` unless needed) |
 
 ### Why Use `__attribute__((weak))` Fallback Hooks?
-Because `include/FreeRTOSConfig.h` is shared across **all** examples (`make all-examples`), enabling `configCHECK_FOR_STACK_OVERFLOW 2` and `configUSE_MALLOC_FAILED_HOOK 1` creates a link-time dependency for every earlier example (`RtosDay1.c` through `Chunk_5.2.c`).
+Because `include/FreeRTOSConfig.h` is shared across **all** examples (`make all-examples`), enabling `configCHECK_FOR_STACK_OVERFLOW 2` and `configUSE_MALLOC_FAILED_HOOK 1` creates a link-time dependency for every earlier example (`rtos_blink.c` through `mutex_priority_inheritance.c`).
 - Defining `__attribute__((weak))` default handlers in `rtos/freertos_support.c` lets every existing example compile and link safely.
-- Defining normal (strong) versions of those functions in `examples/Chunk_6.1.c` automatically overrides the weak defaults for Chunk 6.1.
+- Defining normal (strong) versions of those functions in `examples/stack_heap_safety.c` automatically overrides the weak defaults.
 
 ---
 
@@ -123,7 +123,7 @@ Rather than waiting for an overflow or OOM crash, FreeRTOS lets you measure safe
 
 ---
 
-## 6. Step-by-Step Implementation Plan for `Chunk_6.1`
+## 6. Step-by-Step Architecture of `examples/stack_heap_safety.c`
 
 ### Task 1: Enable Config & Weak Fallbacks
 1. Edit `include/FreeRTOSConfig.h`:
@@ -134,10 +134,10 @@ Rather than waiting for an overflow or OOM crash, FreeRTOS lets you measure safe
    - Add `__attribute__((weak))` implementations of `vApplicationStackOverflowHook` and `vApplicationMallocFailedHook` (halt safely).
 3. Run `make all-examples` to verify all Phases 1–5 examples still build with zero errors.
 
-### Task 2: Minimal `examples/Chunk_6.1.c` Boot + UART1
-- Reuse `SYS_Clock_Init()`, `GPIO_Init()` (`PC.12`), `UART1_Init()`, `UART1_SendChar()`, and `UART1_SendString()` from `examples/Chunk_4.1.c`.
+### Task 2: Minimal `examples/stack_heap_safety.c` Boot + UART1
+- Reuse `SYS_Clock_Init()`, `GPIO_Init()` (`PC.12`), `UART1_Init()`, `UART1_SendChar()`, and `UART1_SendString()` from `examples/uart_telemetry_pipeline.c`.
 - Add a tiny freestanding `UART1_SendUInt(uint32_t val)` helper (no `printf` needed).
-- Print `"Chunk 6.1 boot\r\n"` and verify over USB-UART (`115200` baud, 8N1).
+- Print `"stack_heap_safety boot\r\n"` and verify over USB-UART (`115200` baud, 8N1).
 
 ### Task 3: Normal Mode (`DEMO_MODE == 0`) — Telemetry Watermarks
 - Create `MonitorTask` (`128` words = `512 B` stack, priority `1`) waking every `1000 ms`.
@@ -148,19 +148,19 @@ Rather than waiting for an overflow or OOM crash, FreeRTOS lets you measure safe
 - Toggle `PC.12` each second.
 
 ### Task 4: Failure Mode 1 (`DEMO_MODE == 1`) — Stack Overflow Demo
-- Implement strong `vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)` in `examples/Chunk_6.1.c`:
-  - Call `__disable_irq()`, drive `PC.12` LOW (LED ON), print `"STACK OVERFLOW: <pcTaskName>\r\n"`, halt.
-- Create `OverflowTask` with `64` words (`256 B`) stack that writes across a `volatile uint8_t buf[300]` (or bounded recursion) and calls `vTaskDelay(1)` to trigger a context switch.
+- Implement strong `vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)` in `examples/stack_heap_safety.c`:
+  - Call `taskDISABLE_INTERRUPTS()`, drive `PC.12` LOW (LED ON), print `"STACK OVERFLOW: <pcTaskName>\r\n"`, halt.
+- Create `OverflowTask` with `64` words (`256 B`) stack that recurses gradually with `vTaskDelay(100 ms)` to trigger a context switch.
 - Verify UART1 immediately prints `"STACK OVERFLOW: OverflowTask"`.
 
 ### Task 5: Failure Mode 2 (`DEMO_MODE == 2`) — Heap Exhaustion Demo
-- Implement strong `vApplicationMallocFailedHook(void)` in `examples/Chunk_6.1.c`:
-  - Call `__disable_irq()`, drive `PC.12` LOW, print `"MALLOC FAILED!\r\n"`, halt.
+- Implement strong `vApplicationMallocFailedHook(void)` in `examples/stack_heap_safety.c`:
+  - Call `taskDISABLE_INTERRUPTS()`, drive `PC.12` LOW, print `"MALLOC FAILED!\r\n"`, halt.
 - In a loop inside a task, call `pvPortMalloc(512)` every `200 ms`, printing `xPortGetFreeHeapSize()` after each allocation until the `4096`-byte `heap_4` pool is exhausted and `vApplicationMallocFailedHook()` fires.
 
 ---
 
-## 7. Common TI Embedded / RTOS Interview Questions (Chunk 6.1)
+## 7. Common TI Embedded / RTOS Interview Questions (Stack & Heap Safety)
 
 1. **Why is `configCHECK_FOR_STACK_OVERFLOW = 2` preferred over `1`?**  
    Method `1` only checks the current stack pointer during a context switch, so a temporary deep call that already returned before the switch goes undetected. Method `2` checks the `0xA5A5A5A5` fill pattern across the bottom 16 bytes, catching historical overflows too.

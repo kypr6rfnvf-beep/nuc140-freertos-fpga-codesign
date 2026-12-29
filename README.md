@@ -9,8 +9,8 @@ Bare-metal and deterministic FreeRTOS firmware examples, a zero-heap ADC+PDMA We
 The [Makefile](Makefile) compiles with `clang` (`--target=arm-none-eabi -mcpu=cortex-m0 -mthumb`), links with `arm-none-eabi-ld`, and flashes via `openocd` (`interface/nulink.cfg`, `target/numicro.cfg`). It automatically links FreeRTOS when an example includes `FreeRTOS.h` (`RTOS=1`) and the oscilloscope driver when it includes `scope.h` (`SCOPE=1`).
 
 ```sh
-# Build and flash any example (defaults to EXAMPLE=LedBlinking)
-make EXAMPLE=Chunk_5.2 flash
+# Build and flash any example (defaults to EXAMPLE=baremetal_blink)
+make EXAMPLE=mutex_priority_inheritance flash
 
 # Compile every example in examples/*.c in parallel
 make all-examples
@@ -35,11 +35,11 @@ FreeRTOS is configured in [include/FreeRTOSConfig.h](include/FreeRTOSConfig.h) (
 
 | Example | Topic | Pins / Peripherals | Key Takeaways |
 | :--- | :--- | :--- | :--- |
-| [examples/LedBlinking.c](examples/LedBlinking.c) | Bare-metal GPIO blink | `PC.12` (active-low LED) | Direct `GPC_MFP` / `PMD` / `DOUT` register control with a busy-wait loop. |
-| [examples/RtosDay1.c](examples/RtosDay1.c) | First FreeRTOS task | `PC.12`, 48 MHz PLL | Initializes the 12 MHz HXT → 48 MHz PLL clock and runs `vBlinkTask` with `vTaskDelay(1000 ms)`. |
-| [examples/Chunk_2.1.c](examples/Chunk_2.1.c) | Multi-task scheduling & scope | `PC.12`, `PC.13`, `PA.6` | Two tasks at priorities `1` (`1000 ms`) and `2` (`500 ms`) with `Scope_Init()` enabled. |
-| [examples/Chunk_2.2.c](examples/Chunk_2.2.c) | Periodic control & preemption | `PC.12`, `PC.13` | `ControlTask` (prio `2`) uses `vTaskDelayUntil()` for a locked 1 kHz / ~100 µs pulse on `PC.12`, preempting `BackgroundTask` (prio `1`, 5 ms on `PC.13`). |
-| [examples/chunk_2.3.c](examples/chunk_2.3.c) | Jitter test under CPU load | `PC.12`, `TIMER0` | `BlinkingTask1` (prio `2`, 1 ms `vTaskDelayUntil`) maintains low jitter despite `DummyLoadTask` (prio `1`) running 2 ms `TIMER0` busy delays. |
+| [examples/baremetal_blink.c](examples/baremetal_blink.c) | Bare-metal GPIO blink | `PC.12` (active-low LED) | Direct `GPC_MFP` / `PMD` / `DOUT` register control with a busy-wait loop. |
+| [examples/rtos_blink.c](examples/rtos_blink.c) | First FreeRTOS task | `PC.12`, 48 MHz PLL | Initializes the 12 MHz HXT → 48 MHz PLL clock and runs `vBlinkTask` with `vTaskDelay(1000 ms)`. |
+| [examples/multitask_scheduling.c](examples/multitask_scheduling.c) | Multi-task scheduling & scope | `PC.12`, `PC.13`, `PA.6` | Two tasks at priorities `1` (`1000 ms`) and `2` (`500 ms`) with `Scope_Init()` enabled. |
+| [examples/periodic_preemption.c](examples/periodic_preemption.c) | Periodic control & preemption | `PC.12`, `PC.13` | `ControlTask` (prio `2`) uses `vTaskDelayUntil()` for a locked 1 kHz / ~100 µs pulse on `PC.12`, preempting `BackgroundTask` (prio `1`, 5 ms on `PC.13`). |
+| [examples/jitter_load_test.c](examples/jitter_load_test.c) | Jitter test under CPU load | `PC.12`, `TIMER0` | `BlinkingTask1` (prio `2`, 1 ms `vTaskDelayUntil`) maintains low jitter despite `DummyLoadTask` (prio `1`) running 2 ms `TIMER0` busy delays. |
 
 ---
 
@@ -47,28 +47,28 @@ FreeRTOS is configured in [include/FreeRTOSConfig.h](include/FreeRTOSConfig.h) (
 
 | Example | Topic | Pins / Mechanism | Key Takeaways |
 | :--- | :--- | :--- | :--- |
-| [examples/Chunk_3.1.c](examples/Chunk_3.1.c) | Periodic `TIMER0` ISR | `PC.12`, `TMR0_IRQHandler` | Bare-metal `TIMER0` configured at 1 MHz tick (`PRESCALE = 47`), `TCMPR = 1000` (1 kHz) toggling `PC.12` inside the ISR. |
-| [examples/Chunk_3.2.c](examples/Chunk_3.2.c) | Deferred ISR via Binary Semaphore | `PC.12` (ISR), `PC.13` (Task) | `TMR0_IRQHandler` toggles `PC.12` and wakes `HighPriorityTask` via `xSemaphoreGiveFromISR()` + `portYIELD_FROM_ISR()`; probing `PC.12` vs. `PC.13` reveals ISR-to-task wakeup latency. |
-| [examples/Chunk_3.4.c](examples/Chunk_3.4.c) | Deferred ISR via Task Notification | `PC.12` (ISR), `PC.13` (Task) | Replaces the binary semaphore with `vTaskNotifyGiveFromISR()` / `ulTaskNotifyTake()`, eliminating `Queue_t` heap allocation and reducing dispatch latency. |
+| [examples/timer0_periodic_isr.c](examples/timer0_periodic_isr.c) | Periodic `TIMER0` ISR | `PC.12`, `TMR0_IRQHandler` | Bare-metal `TIMER0` configured at 1 MHz tick (`PRESCALE = 47`), `TCMPR = 1000` (1 kHz) toggling `PC.12` inside the ISR. |
+| [examples/isr_binary_semaphore.c](examples/isr_binary_semaphore.c) | Deferred ISR via Binary Semaphore | `PC.12` (ISR), `PC.13` (Task) | `TMR0_IRQHandler` toggles `PC.12` and wakes `HighPriorityTask` via `xSemaphoreGiveFromISR()` + `portYIELD_FROM_ISR()`; probing `PC.12` vs. `PC.13` reveals ISR-to-task wakeup latency. |
+| [examples/isr_task_notification.c](examples/isr_task_notification.c) | Deferred ISR via Task Notification | `PC.12` (ISR), `PC.13` (Task) | Replaces the binary semaphore with `vTaskNotifyGiveFromISR()` / `ulTaskNotifyTake()`, eliminating `Queue_t` heap allocation and reducing dispatch latency. |
 
 ---
 
-### Phase 4 (`Chunk 4.1 – 4.5`): Structured Telemetry Pipeline
+### Phase 4: Structured Telemetry Pipeline
 
-![Chunk 4.1 Telemetry Pipeline Architecture](docs/images/chunk_4_1_telemetry.png)
+![Telemetry Pipeline Architecture](docs/images/uart_telemetry_pipeline.png)
 
-*(Editable source diagram: [docs/chunk_4_1_telemetry.drawio](docs/chunk_4_1_telemetry.drawio))*
+*(Editable source diagram: [docs/uart_telemetry_pipeline.drawio](docs/uart_telemetry_pipeline.drawio))*
 
-#### How It Works ([examples/Chunk_4.1.c](examples/Chunk_4.1.c))
+#### How It Works ([examples/uart_telemetry_pipeline.c](examples/uart_telemetry_pipeline.c))
 1. **Startup (`main`):** Configures the 48 MHz PLL clock, `PC.12` LED GPIO, and `UART1` (`PB.4`/`PB.5` @ `115200` baud, 8N1), creates the `32`-frame `xTelemetryQueue` (`TelemetryFrame_t`) and `xTimerSem` binary semaphore, spawns `producerTask` and `consumerTask`, and starts the FreeRTOS scheduler.
 2. **Timer Pacing (`TMR0_IRQHandler`):** Configured once by `producerTask` to fire every `500 ms` (`TIMER0->TCMPR = 500000UL` @ 1 MHz tick), releasing `xTimerSem` via `xSemaphoreGiveFromISR()`.
 3. **Producer (`producerTask`):** Wakes on `xTimerSem`, reads the next value from the 16-sample 12-bit synthetic sine lookup table (`sine_lut`), packs `{ timestamp, sample, seq_id }`, and pushes it into `xTelemetryQueue`.
 4. **Consumer (`consumerTask`):** Blocks on `xQueueReceive()`, formats each received frame as `seq=<seq_id>,ts=<timestamp>,val=<sample>\r\n`, streams it over `UART1`, and toggles `PC.12`.
 
-#### Build, Flash & Verify Zero Dropped Frames (`Chunk 4.5`)
+#### Build, Flash & Verify Zero Dropped Frames
 ```sh
 # 1. Build and flash firmware to NUC140
-make EXAMPLE=Chunk_4.1 flash
+make EXAMPLE=uart_telemetry_pipeline flash
 
 # 2. Run 2-minute host continuity check over USB-UART (115200 baud)
 python3 host/check_telemetry.py
@@ -77,26 +77,26 @@ python3 host/check_telemetry.py
 
 ---
 
-### Phase 5 (`Chunk 5.1 – 5.2`): Priority Inversion & Mutex Priority Inheritance
+### Phase 5: Priority Inversion & Mutex Priority Inheritance
 
-![Chunk 5.2 Mutex Priority Inheritance Timeline](docs/images/chunk_5_2_mutex.png)
+![Mutex Priority Inheritance Timeline](docs/images/mutex_priority_inheritance.png)
 
-*(Editable source diagram: [docs/chunk_5_2_mutex.drawio](docs/chunk_5_2_mutex.drawio) · Before/after comparison: [docs/images/chunk_5_1_priority_inversion.png](docs/images/chunk_5_1_priority_inversion.png))*
+*(Editable source diagram: [docs/mutex_priority_inheritance.drawio](docs/mutex_priority_inheritance.drawio) · Before/after comparison: [docs/images/priority_inversion_demo.png](docs/images/priority_inversion_demo.png))*
 
 #### Why the Mutex Fixes Priority Inversion
-1. **Binary Semaphore bug ([examples/Chunk_5.1.c](examples/Chunk_5.1.c)):** `LowPriorityTask` (prio `1`) holds the binary semaphore while `HighPriorityTask` (prio `3`) blocks waiting on it at `5 ms`.
+1. **Binary Semaphore bug ([examples/priority_inversion_demo.c](examples/priority_inversion_demo.c)):** `LowPriorityTask` (prio `1`) holds the binary semaphore while `HighPriorityTask` (prio `3`) blocks waiting on it at `5 ms`.
 2. Because a binary semaphore has no owner, `MediumPriorityTask` (prio `2`) preempts `Low` at `10 ms` and hogs the CPU for `100 ms`, stalling `High` (`~105 ms` HIGH pulse on `PC.12`).
-3. **Mutex fix ([examples/Chunk_5.2.c](examples/Chunk_5.2.c)):** Enabling `configUSE_MUTEXES 1` in [include/FreeRTOSConfig.h](include/FreeRTOSConfig.h) and swapping to `xSemaphoreCreateMutex()` tracks the lock's owning task.
+3. **Mutex fix ([examples/mutex_priority_inheritance.c](examples/mutex_priority_inheritance.c)):** Enabling `configUSE_MUTEXES 1` in [include/FreeRTOSConfig.h](include/FreeRTOSConfig.h) and swapping to `xSemaphoreCreateMutex()` tracks the lock's owning task.
 4. The instant `High` blocks on `xLockMutex` at `5 ms`, FreeRTOS **temporarily boosts `Low` to priority `3`** (Priority Inheritance) so `Medium` (`2 < 3`) cannot preempt it.
 5. `Low` finishes its `20 ms` work on time, releases `xLockMutex` (dropping back to prio `1`), and `High` runs immediately—cutting the blocking pulse from **`~105 ms` down to `~15 ms`**.
 
 #### Build, Flash & Probe (`PC.12` → `PA.6`)
 ```sh
 # Before fix (Binary Semaphore, ~105 ms HIGH pulse)
-make EXAMPLE=Chunk_5.1 flash
+make EXAMPLE=priority_inversion_demo flash
 
 # After fix (Mutex with Priority Inheritance, ~15 ms HIGH pulse)
-make EXAMPLE=Chunk_5.2 flash
+make EXAMPLE=mutex_priority_inheritance flash
 
 # Open Web Serial Oscilloscope
 make scope
@@ -104,11 +104,11 @@ make scope
 
 ---
 
-### Phase 6 (`Chunk 6.1`): Stack Overflow Detection, Heap Hooks & Headroom Telemetry
+### Phase 6: Stack Overflow Detection, Heap Hooks & Headroom Telemetry
 
-*(Reference notes: [docs/chunk_6_1_stack_heap_safety.md](docs/chunk_6_1_stack_heap_safety.md) · [docs/freertos_api_cheat_sheet.md](docs/freertos_api_cheat_sheet.md))*
+*(Reference notes: [docs/stack_heap_safety.md](docs/stack_heap_safety.md) · [docs/freertos_api_cheat_sheet.md](docs/freertos_api_cheat_sheet.md))*
 
-#### What [examples/Chunk_6.1.c](examples/Chunk_6.1.c) Covers
+#### What [examples/stack_heap_safety.c](examples/stack_heap_safety.c) Covers
 1. **Runtime Safety Config ([include/FreeRTOSConfig.h](include/FreeRTOSConfig.h) & [rtos/freertos_support.c](rtos/freertos_support.c)):** Enables `configCHECK_FOR_STACK_OVERFLOW = 2` (16-byte `0xA5A5A5A5` stack canary checked on context switch), `configUSE_MALLOC_FAILED_HOOK = 1`, and `INCLUDE_uxTaskGetStackHighWaterMark = 1`, with `__attribute__((weak))` default fault hooks so earlier examples keep linking cleanly.
 2. **Normal Headroom Monitor (`DEMO_MODE 0`):** `TIMER0` fires every `100 ms` and wakes `MonitorTask` via direct task notification (`0 B` extra heap) to stream `stack_hwm` (bytes), `heap_free`, and `heap_min` over `UART1` (`115200` baud) while toggling `PC.12`.
 3. **Stack Overflow Demo (`DEMO_MODE 1`):** `OverflowTask` (`64` words = `256 B` stack) steps recursively with `vTaskDelay()` until the overwritten `0xA5` canary triggers `vApplicationStackOverflowHook()`, freezing interrupts, lighting `PC.12`, and printing `STACK OVERFLOW: OverflowTask`.
@@ -116,13 +116,13 @@ make scope
 
 ```sh
 # Normal monitor (DEMO_MODE 0)
-make EXAMPLE=Chunk_6.1 flash
+make EXAMPLE=stack_heap_safety flash
 
 # Stack overflow hook demo (DEMO_MODE 1)
-rm -f build/examples/Chunk_6.1.o && make EXAMPLE=Chunk_6.1 OPT="-O0 -DDEMO_MODE=1" flash
+rm -f build/examples/stack_heap_safety.o && make EXAMPLE=stack_heap_safety OPT="-O0 -DDEMO_MODE=1" flash
 
 # Heap exhaustion hook demo (DEMO_MODE 2)
-rm -f build/examples/Chunk_6.1.o && make EXAMPLE=Chunk_6.1 OPT="-O0 -DDEMO_MODE=2" flash
+rm -f build/examples/stack_heap_safety.o && make EXAMPLE=stack_heap_safety OPT="-O0 -DDEMO_MODE=2" flash
 ```
 
 ---
@@ -147,7 +147,7 @@ rm -f build/examples/Chunk_6.1.o && make EXAMPLE=Chunk_6.1 OPT="-O0 -DDEMO_MODE=
 ├── rtos/                       # FreeRTOS kernel (ARM_CM0 port, heap_4) + C runtime helpers
 ├── startup/                    # Startup support code
 ├── host/
-│   ├── check_telemetry.py      # UART1 telemetry continuity checker (Chunk 4.5)
+│   ├── check_telemetry.py      # UART1 telemetry continuity checker
 │   └── oscilloscope/           # Web Serial Oscilloscope web app + README
 ├── docs/                       # Architecture diagrams (.drawio/.png) + RTOS study guides & cheat sheet
 └── BSP/NUC100BSP/              # Nuvoton NUC100/NUC140 CMSIS & StdDriver BSP

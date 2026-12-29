@@ -1,5 +1,5 @@
 /**
- * Chunk 3.2: Deferred Interrupt Processing with a FreeRTOS Binary Semaphore
+ * Deferred Interrupt Processing with a FreeRTOS Binary Semaphore
  *
  * Timer0 fires an interrupt every 1 ms:
  *   - TMR0_IRQHandler toggles PC.12 inside the ISR and gives xTimerSem.

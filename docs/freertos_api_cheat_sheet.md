@@ -113,8 +113,8 @@ You do **not** need to include `portmacro.h` or `projdefs.h` manually — `FreeR
 #### 3. `vTaskDelay()` vs `vTaskDelayUntil()` — Sleeping inside a task
 | Function | How Timing Works | When to Use |
 | :--- | :--- | :--- |
-| `vTaskDelay(pdMS_TO_TICKS(ms))` | Relative sleep: *"sleep X ms from **now**"* (drifts if task takes variable time) | Simple LED blink, coarse delays (`RtosDay1.c`, `Chunk_2.1.c`) |
-| `vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(ms))` | Absolute periodic wake: *"wake every X ms on a locked grid"* (zero drift) | Control loops, fixed-rate sampling (`Chunk_2.2.c`, `Chunk_5.2.c`) |
+| `vTaskDelay(pdMS_TO_TICKS(ms))` | Relative sleep: *"sleep X ms from **now**"* (drifts if task takes variable time) | Simple LED blink, coarse delays (`rtos_blink.c`, `multitask_scheduling.c`) |
+| `vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(ms))` | Absolute periodic wake: *"wake every X ms on a locked grid"* (zero drift) | Control loops, fixed-rate sampling (`periodic_preemption.c`, `mutex_priority_inheritance.c`) |
 
 - **Example (`vTaskDelayUntil`):**
   ```c
@@ -127,7 +127,7 @@ You do **not** need to include `portmacro.h` or `projdefs.h` manually — `FreeR
   ```
 
 #### 4. `xTaskGetTickCount()` — Read current RTOS uptime in ticks
-- **When:** Timestamping telemetry frames (`Chunk_4.1.c`) or busy-wait CPU load tests (`Chunk_5.1.c`).
+- **When:** Timestamping telemetry frames (`uart_telemetry_pipeline.c`) or busy-wait CPU load tests (`priority_inversion_demo.c`).
   ```c
   uint32_t now_ticks = (uint32_t)xTaskGetTickCount();
   ```
@@ -167,7 +167,7 @@ void TMR0_IRQHandler(void)
 
 ### C. Direct Task Notification (`task.h` — Fastest, 0 B Extra Heap)
 
-Used in `Chunk_3.4.c` and `Chunk_6.1.c`:
+Used in `isr_task_notification.c` and `stack_heap_safety.c`:
 
 - **Give from ISR:** `vTaskNotifyGiveFromISR(xTaskHandle, &xWoken);`
 - **Give from Task:** `xTaskNotifyGive(xTaskHandle);` *(returns `BaseType_t`, always `pdPASS`)*
@@ -185,7 +185,7 @@ Used in `Chunk_3.4.c` and `Chunk_6.1.c`:
 
 ### D. Binary Semaphore (`semphr.h` — Starts at `0`)
 
-Used in `Chunk_3.2.c`, `Chunk_4.1.c`, and `Chunk_5.1.c` (note: do **not** use for mutual exclusion—use a Mutex instead!):
+Used in `isr_binary_semaphore.c`, `uart_telemetry_pipeline.c`, and `priority_inversion_demo.c` (note: do **not** use for mutual exclusion—use a Mutex instead!):
 
 ```c
 static SemaphoreHandle_t xTimerSem = NULL;
@@ -209,7 +209,7 @@ if (xSemaphoreTake(xTimerSem, portMAX_DELAY) == pdTRUE)
 
 ### E. Mutex (`semphr.h` — Starts at `1`, Priority Inheritance)
 
-Used in `Chunk_5.2.c` (`configUSE_MUTEXES` is `1` in `include/FreeRTOSConfig.h`):
+Used in `mutex_priority_inheritance.c` (`configUSE_MUTEXES` is `1` in `include/FreeRTOSConfig.h`):
 
 ```c
 static SemaphoreHandle_t xLockMutex = NULL;
@@ -230,7 +230,7 @@ if (xSemaphoreTake(xLockMutex, portMAX_DELAY) == pdTRUE)
 
 ### F. Queues (`queue.h` — Passing Data Between Tasks / ISRs)
 
-Used in `Chunk_4.1.c`:
+Used in `uart_telemetry_pipeline.c`:
 
 ```c
 static QueueHandle_t xTelemetryQueue = NULL;
@@ -257,7 +257,7 @@ if (xQueueReceive(xTelemetryQueue, &rxFrame, portMAX_DELAY) == pdPASS)
 
 ---
 
-### G. Stack, Heap, Critical Sections & Fault Hooks (`Chunk 6.1`)
+### G. Stack, Heap, Critical Sections & Fault Hooks (`stack_heap_safety.c`)
 
 | API / Hook | Header | Purpose & Units |
 | :--- | :--- | :--- |
@@ -277,11 +277,11 @@ if (xQueueReceive(xTelemetryQueue, &rxFrame, portMAX_DELAY) == pdPASS)
 ### Build, Flash & Scope Commands (Terminal)
 | Command | What It Does |
 | :--- | :--- |
-| `make EXAMPLE=Chunk_6.1 all` | Compiles + links `.elf`, `.bin`, `.hex` (auto-enables `RTOS=1` if `FreeRTOS.h` is included, `SCOPE=1` if `scope.h` is included) |
-| `make EXAMPLE=Chunk_6.1 flash` | Builds and flashes to NUC140 via OpenOCD (`Nu-Link`) and verifies image |
+| `make EXAMPLE=stack_heap_safety all` | Compiles + links `.elf`, `.bin`, `.hex` (auto-enables `RTOS=1` if `FreeRTOS.h` is included, `SCOPE=1` if `scope.h` is included) |
+| `make EXAMPLE=stack_heap_safety flash` | Builds and flashes to NUC140 via OpenOCD (`Nu-Link`) and verifies image |
 | `make all-examples` | Compiles every `examples/*.c` in parallel to catch regressions |
 | `make scope` | Starts Web Serial Oscilloscope server at `http://127.0.0.1:8000/` (`PA.6` → `UART1` `PB.5` @ `115200`) |
-| `python3 host/check_telemetry.py` | Verifies `Chunk_4.1` `seq_id` continuity over USB-UART (`115200` baud) |
+| `python3 host/check_telemetry.py` | Verifies `uart_telemetry_pipeline` `seq_id` continuity over USB-UART (`115200` baud) |
 | `make compile_commands` | Regenerates `compile_commands.json` for IDE/clangd autocomplete |
 
 ### NUC140 Key Pins & Peripherals in This Repo

@@ -74,7 +74,7 @@ int main(void)
 
 ### Build, Flash & Open
 ```sh
-make EXAMPLE=Chunk_2.1 flash
+make EXAMPLE=multitask_scheduling flash
 make scope
 ```
 Open **`http://127.0.0.1:8000/`** in Chrome or Edge, click **`Connect Serial`**, and select your `usbserial-*` port (close VS Code's Serial Monitor first if it says *"Failed to open serial port"*).

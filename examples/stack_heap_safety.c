@@ -1,5 +1,5 @@
 /**
- * Chunk 6.1: Stack Overflow Detection, Malloc Failed Hook & Headroom Telemetry
+ * Stack Overflow Detection, Malloc Failed Hook & Headroom Telemetry
  *
  * Uses FreeRTOSConfig.h safety settings:
  *   - configCHECK_FOR_STACK_OVERFLOW = 2 (0xA5A5A5A5 canary on bottom 16 bytes)
@@ -323,13 +323,13 @@ int main()
     UART1_Init();
 
 #if (DEMO_MODE == 0)
-    UART1_SendString("Chunk 6.1 boot (DEMO_MODE=0 monitor)\r\n");
+    UART1_SendString("stack_heap_safety boot (DEMO_MODE=0 monitor)\r\n");
     xTaskCreate(MonitorTask, "MonitorTask", 128, NULL, 1, &xMonitorTask);
 #elif (DEMO_MODE == 1)
-    UART1_SendString("Chunk 6.1 boot (DEMO_MODE=1 stack overflow)\r\n");
+    UART1_SendString("stack_heap_safety boot (DEMO_MODE=1 stack overflow)\r\n");
     xTaskCreate(OverflowTask, "OverflowTask", 64, NULL, 2, NULL); /* 64 words = 256 B */
 #elif (DEMO_MODE == 2)
-    UART1_SendString("Chunk 6.1 boot (DEMO_MODE=2 malloc fail)\r\n");
+    UART1_SendString("stack_heap_safety boot (DEMO_MODE=2 malloc fail)\r\n");
     xTaskCreate(MallocTestTask, "MallocTest", 128, NULL, 2, NULL);
 #endif
     

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Chunk 4.5: Verify seq_id continuity from NUC140 UART1 telemetry frames.
+"""Verify seq_id continuity from NUC140 UART1 telemetry frames.
 
 Reads lines formatted as:
     seq=<seq_id>,ts=<timestamp>,val=<sample>
@@ -226,7 +226,7 @@ def run_check(port: str, baud: int, duration_s: float, verbose: bool) -> int:
         print("\nStopped early by user.")
 
     elapsed = time.monotonic() - start
-    print("\n--- Chunk 4.5 Telemetry Continuity Summary ---")
+    print("\n--- Telemetry Continuity Summary ---")
     print(f"Elapsed time    : {elapsed:.1f} s")
     print(f"Frames received : {stats.total_frames}")
     print(f"Seq range       : {stats.first_seq} -> {stats.last_seq}")

@@ -1,5 +1,5 @@
 /**
- * Chunk 4.1: Structured Telemetry Pipeline (Timer0 ISR -> Producer -> Queue -> Consumer -> UART1)
+ * Structured Telemetry Pipeline (Timer0 ISR -> Producer -> Queue -> Consumer -> UART1)
  *
  * Data flow:
  *   1. Timer0 fires every 500 ms -> TMR0_IRQHandler gives xTimerSem.

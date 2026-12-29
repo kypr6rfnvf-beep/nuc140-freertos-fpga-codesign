@@ -1,7 +1,7 @@
 /**
- * Chunk 5.2: Fixing Priority Inversion with a FreeRTOS Mutex (Priority Inheritance)
+ * Fixing Priority Inversion with a FreeRTOS Mutex (Priority Inheritance)
  *
- * Compare with Chunk 5.1 (Binary Semaphore, ~105 ms High-task blocking delay):
+ * Compare with priority_inversion_demo.c (Binary Semaphore, ~105 ms High-task blocking delay):
  *   - t = 0 ms  : LowPriorityTask (prio 1) takes xLockMutex and runs 20 ms busy work.
  *   - t = 5 ms  : HighPriorityTask (prio 3) drives PC.12 HIGH and blocks on xLockMutex.
  *                 FreeRTOS immediately boosts LowPriorityTask to prio 3 (priority inheritance).

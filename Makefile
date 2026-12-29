@@ -2,8 +2,8 @@ BSP     := BSP/NUC100BSP/Library
 DEVICE  := $(BSP)/Device/Nuvoton/NUC100Series
 BUILD   := build
 
-# Select an example by name (make EXAMPLE=BasicMacros), or pass SOURCE=path/to/file.c.
-EXAMPLE    ?= LedBlinking
+# Select an example by name (make EXAMPLE=baremetal_blink), or pass SOURCE=path/to/file.c.
+EXAMPLE    ?= baremetal_blink
 SOURCE     ?= examples/$(EXAMPLE).c
 # Add helper/driver files with EXTRA_SRCS="rtos.c $(BSP)/StdDriver/src/gpio.c".
 EXTRA_SRCS ?=
