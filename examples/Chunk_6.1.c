@@ -1,3 +1,23 @@
+/**
+ * Chunk 6.1: Stack Overflow Detection, Malloc Failed Hook & Headroom Telemetry
+ *
+ * Uses FreeRTOSConfig.h safety settings:
+ *   - configCHECK_FOR_STACK_OVERFLOW = 2 (0xA5A5A5A5 canary on bottom 16 bytes)
+ *   - configUSE_MALLOC_FAILED_HOOK     = 1 (catches heap_4 OOM inside pvPortMalloc)
+ *   - INCLUDE_uxTaskGetStackHighWaterMark = 1
+ *
+ * Select mode via DEMO_MODE (or pass OPT="-O0 -DDEMO_MODE=1" to make):
+ *   - DEMO_MODE 0: Normal monitor. TIMER0 fires every 100 ms -> TMR0_IRQHandler wakes
+ *                  MonitorTask via direct task notification (0 B extra heap) to stream
+ *                  stack high-water mark, free heap, and minimum-ever heap over UART1
+ *                  (PB.5 @ 115200 baud) while toggling LED PC.12.
+ *   - DEMO_MODE 1: Stack overflow demo. OverflowTask (64 words = 256 B) recurses gently
+ *                  with vTaskDelay() until context switch detects wiped 0xA5 canary
+ *                  and triggers vApplicationStackOverflowHook().
+ *   - DEMO_MODE 2: Heap exhaustion demo. MallocTestTask allocates 512 B chunks until the
+ *                  4096 B heap_4 pool runs out and triggers vApplicationMallocFailedHook().
+ */
+
 #include "NUC100Series.h"
 #include "system_NUC100Series.h"
 #include "FreeRTOS.h"
@@ -90,12 +110,13 @@ void UART1_Init()
     //Configure LCR as 1 start + 8 data + 1 stop
     UART1 -> LCR = (0x03UL << 0);
 
-    //configure Baud Rate as 115200
+    /* Mode 0 baud rate: 48 MHz / (16 * (24 + 2)) = 115,384 bps (~115200) */
     UART1 -> BAUD = 24UL;
 }
 
 void UART1_SendChar(uint8_t ch)
 {
+    /* Wait while TX FIFO is full (TX_FULL = bit 23); polling works even with IRQs off */
     while(UART1 -> FSR & (0x01UL << 23));
     UART1 -> THR = ch;
 }
@@ -131,10 +152,12 @@ void UART1_SendUInt(uint32_t val)
     UART1_SendString(&buf[idx]);
 }
 
+/* Strong override of weak hook in rtos/freertos_support.c; called automatically
+ * during vTaskSwitchContext() when the bottom 16 canary bytes (0xA5) are stomped. */
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 {
     (void)xTask;
-    taskDISABLE_INTERRUPTS();
+    taskDISABLE_INTERRUPTS();      /* Freeze scheduler/timers before logging fault */
     PC -> DOUT &= ~(0x01UL << 12); /* Solid LED ON (active-low) */
     UART1_SendString("\r\nSTACK OVERFLOW: ");
     UART1_SendString(pcTaskName);
@@ -144,9 +167,11 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
     }
 }
 
+/* Strong override of weak hook in rtos/freertos_support.c; called inside
+ * pvPortMalloc() when the 4096 B heap_4 pool cannot satisfy an allocation. */
 void vApplicationMallocFailedHook(void)
 {
-    taskDISABLE_INTERRUPTS();
+    taskDISABLE_INTERRUPTS();      /* Freeze scheduler/timers before logging fault */
     PC -> DOUT &= ~(0x01UL << 12); /* Solid LED ON (active-low) */
     UART1_SendString("\r\nMALLOC FAILED!\r\n");
     for (;;)
@@ -158,11 +183,13 @@ void vApplicationMallocFailedHook(void)
 void TMR0_IRQHandler()
 {
     BaseType_t xHighPriorityTaskWoken = pdFALSE;
+    /* Confirm Timer0 compare-match interrupt flag (TIF, bit 0) */
     if(TIMER0 -> TISR & (0x01UL << 0))
     {
-        TIMER0 -> TISR = (0x01UL << 0);
+        TIMER0 -> TISR = (0x01UL << 0); /* Write-1-to-clear TIF */
         if(xMonitorTask != NULL)
         {
+            /* Direct notification wakes MonitorTask with 0 B extra heap overhead */
             vTaskNotifyGiveFromISR(xMonitorTask , &xHighPriorityTaskWoken);
             portYIELD_FROM_ISR(xHighPriorityTaskWoken);
         }
@@ -199,13 +226,15 @@ void Timer0_Init()
     */
    TIMER0 -> TCSR = (47UL << 0) | (0x01UL << 27) | (0x01UL << 29);
 
-   TIMER0->TCMPR = 100000UL;
+    /* 100 ms period at 1 MHz timer tick (48 MHz / (47 + 1)) */
+    TIMER0->TCMPR = 100000UL;
 
-   NVIC_SetPriority(TMR0_IRQn, 1);
-   NVIC_ClearPendingIRQ(TMR0_IRQn);
-   NVIC_EnableIRQ(TMR0_IRQn);
+    NVIC_SetPriority(TMR0_IRQn, 1);
+    NVIC_ClearPendingIRQ(TMR0_IRQn);
+    NVIC_EnableIRQ(TMR0_IRQn);
 
-   TIMER0 -> TCSR |= (0x01UL << 30);
+    /* Start TIMER0 counting */
+    TIMER0 -> TCSR |= (0x01UL << 30);
 
 }
 
@@ -213,11 +242,13 @@ void Timer0_Init()
 void MonitorTask(void * pvParameters)
 {
     (void) pvParameters;
+    /* Start TIMER0 inside the task so xMonitorTask and scheduler are ready */
     Timer0_Init();
     for(;;)
     {
         if(ulTaskNotifyTake(pdTRUE, portMAX_DELAY) > 0UL)
         {
+            /* uxTaskGetStackHighWaterMark returns 4-byte words on Cortex-M0 */
             uint32_t stackFreeBytes = (uint32_t)uxTaskGetStackHighWaterMark(NULL) * 4UL;
             uint32_t heapFree = (uint32_t)xPortGetFreeHeapSize();
             uint32_t heapMin = (uint32_t)xPortGetMinimumEverFreeHeapSize();
@@ -235,6 +266,8 @@ void MonitorTask(void * pvParameters)
     }
 }
 #elif (DEMO_MODE == 1)
+/* Step down the 256 B stack gradually and yield each frame so PendSV catches the
+ * overwritten 0xA5 canary cleanly before distant heap/TCB memory is corrupted. */
 static void RecurseAndSwitch(uint32_t depth)
 {
     volatile uint8_t pad[32];
@@ -261,6 +294,7 @@ void OverflowTask(void *pvParameters)
     }
 }
 #elif (DEMO_MODE == 2)
+/* Repeatedly leak 512 B heap blocks until the 4096 B heap_4 pool runs dry. */
 void MallocTestTask(void *pvParameters)
 {
     (void)pvParameters;
@@ -274,7 +308,7 @@ void MallocTestTask(void *pvParameters)
         UART1_SendString(" B\r\n");
         block++;
 
-        void *p = pvPortMalloc(512U);
+        void *p = pvPortMalloc(512U); /* Triggers vApplicationMallocFailedHook on OOM */
         (void)p;
         vTaskDelay(pdMS_TO_TICKS(200));
     }
@@ -284,7 +318,6 @@ void MallocTestTask(void *pvParameters)
 
 int main()
 {
-
     SYS_Clock_Init();
     GPIO_Init();
     UART1_Init();
@@ -294,7 +327,7 @@ int main()
     xTaskCreate(MonitorTask, "MonitorTask", 128, NULL, 1, &xMonitorTask);
 #elif (DEMO_MODE == 1)
     UART1_SendString("Chunk 6.1 boot (DEMO_MODE=1 stack overflow)\r\n");
-    xTaskCreate(OverflowTask, "OverflowTask", 64, NULL, 2, NULL);
+    xTaskCreate(OverflowTask, "OverflowTask", 64, NULL, 2, NULL); /* 64 words = 256 B */
 #elif (DEMO_MODE == 2)
     UART1_SendString("Chunk 6.1 boot (DEMO_MODE=2 malloc fail)\r\n");
     xTaskCreate(MallocTestTask, "MallocTest", 128, NULL, 2, NULL);
