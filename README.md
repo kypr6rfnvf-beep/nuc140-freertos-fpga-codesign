@@ -1,6 +1,6 @@
-# NUC140 FreeRTOS & FPGA Co-Design
+# NUC140 FreeRTOS Firmware & Zero-Heap DMA Oscilloscope
 
-Bare-metal and FreeRTOS firmware examples, a zero-heap ADC+PDMA Web Serial oscilloscope driver, and host verification tooling for the **Nuvoton NUC140** (ARM Cortex-M0 @ 48 MHz PLL from 12 MHz HXT).
+Bare-metal and deterministic FreeRTOS firmware examples, a zero-heap ADC+PDMA Web Serial oscilloscope driver, and host verification tooling for the **Nuvoton NUC140** (ARM Cortex-M0 @ 48 MHz PLL from 12 MHz HXT).
 
 ---
 
@@ -25,7 +25,7 @@ make debug-server       # Start OpenOCD GDB server on :3333
 make clean              # Remove build/
 ```
 
-FreeRTOS is configured in [include/FreeRTOSConfig.h](include/FreeRTOSConfig.h) (`configCPU_CLOCK_HZ` = 48 MHz, `configTICK_RATE_HZ` = 1000, `configMAX_PRIORITIES` = 5, `configTOTAL_HEAP_SIZE` = 4096 B with `heap_4.c`, `configUSE_MUTEXES` = 1).
+FreeRTOS is configured in [include/FreeRTOSConfig.h](include/FreeRTOSConfig.h) (`configCPU_CLOCK_HZ` = 48 MHz, `configTICK_RATE_HZ` = 1000, `configMAX_PRIORITIES` = 5, `configTOTAL_HEAP_SIZE` = 4096 B with `heap_4.c`, `configUSE_MUTEXES` = 1, `configUSE_MALLOC_FAILED_HOOK` = 1, `configCHECK_FOR_STACK_OVERFLOW` = 2).
 
 ---
 
@@ -104,6 +104,29 @@ make scope
 
 ---
 
+### Phase 6 (`Chunk 6.1`): Stack Overflow Detection, Heap Hooks & Headroom Telemetry
+
+*(Reference notes: [docs/chunk_6_1_stack_heap_safety.md](docs/chunk_6_1_stack_heap_safety.md) · [docs/freertos_api_cheat_sheet.md](docs/freertos_api_cheat_sheet.md))*
+
+#### What [examples/Chunk_6.1.c](examples/Chunk_6.1.c) Covers
+1. **Runtime Safety Config ([include/FreeRTOSConfig.h](include/FreeRTOSConfig.h) & [rtos/freertos_support.c](rtos/freertos_support.c)):** Enables `configCHECK_FOR_STACK_OVERFLOW = 2` (16-byte `0xA5A5A5A5` stack canary checked on context switch), `configUSE_MALLOC_FAILED_HOOK = 1`, and `INCLUDE_uxTaskGetStackHighWaterMark = 1`, with `__attribute__((weak))` default fault hooks so earlier examples keep linking cleanly.
+2. **Normal Headroom Monitor (`DEMO_MODE 0`):** `TIMER0` fires every `100 ms` and wakes `MonitorTask` via direct task notification (`0 B` extra heap) to stream `stack_hwm` (bytes), `heap_free`, and `heap_min` over `UART1` (`115200` baud) while toggling `PC.12`.
+3. **Stack Overflow Demo (`DEMO_MODE 1`):** `OverflowTask` (`64` words = `256 B` stack) steps recursively with `vTaskDelay()` until the overwritten `0xA5` canary triggers `vApplicationStackOverflowHook()`, freezing interrupts, lighting `PC.12`, and printing `STACK OVERFLOW: OverflowTask`.
+4. **Heap Exhaustion Demo (`DEMO_MODE 2`):** `MallocTestTask` allocates `512 B` blocks via `pvPortMalloc()` until the shared `4096 B` `heap_4` pool runs out and triggers `vApplicationMallocFailedHook()` (`MALLOC FAILED!`).
+
+```sh
+# Normal monitor (DEMO_MODE 0)
+make EXAMPLE=Chunk_6.1 flash
+
+# Stack overflow hook demo (DEMO_MODE 1)
+rm -f build/examples/Chunk_6.1.o && make EXAMPLE=Chunk_6.1 OPT="-O0 -DDEMO_MODE=1" flash
+
+# Heap exhaustion hook demo (DEMO_MODE 2)
+rm -f build/examples/Chunk_6.1.o && make EXAMPLE=Chunk_6.1 OPT="-O0 -DDEMO_MODE=2" flash
+```
+
+---
+
 ## Built-In Web Serial Oscilloscope & Host Tools
 
 - **Reusable Scope Driver ([include/scope.h](include/scope.h), [drivers/scope.c](drivers/scope.c)):** Call `Scope_Init()` (1 kHz default) or `Scope_InitRate(hz)` to stream `PA.6` (`ADC6`) over `UART1` (`PB.5` @ `115200` baud) using `PWMA CH0` + `PDMA0`/`PDMA1` ping-pong double buffering with **0 bytes of FreeRTOS heap**.
@@ -126,6 +149,6 @@ make scope
 ├── host/
 │   ├── check_telemetry.py      # UART1 telemetry continuity checker (Chunk 4.5)
 │   └── oscilloscope/           # Web Serial Oscilloscope web app + README
-├── docs/                       # Architecture & timing diagrams (.drawio + exported .png/.jpg)
+├── docs/                       # Architecture diagrams (.drawio/.png) + RTOS study guides & cheat sheet
 └── BSP/NUC100BSP/              # Nuvoton NUC100/NUC140 CMSIS & StdDriver BSP
 ```
