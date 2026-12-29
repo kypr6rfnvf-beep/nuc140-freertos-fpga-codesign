@@ -3,7 +3,16 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+/* 0 = Normal stack/heap monitor (Task 3)
+ * 1 = Stack overflow hook demo (Task 4)
+ * 2 = Malloc failed hook demo (Task 5) */
+#ifndef DEMO_MODE
+#define DEMO_MODE 0
+#endif
+
+#if (DEMO_MODE == 0)
 static TaskHandle_t xMonitorTask = NULL;
+#endif
 
 void SYS_Clock_Init()
 {
@@ -122,6 +131,30 @@ void UART1_SendUInt(uint32_t val)
     UART1_SendString(&buf[idx]);
 }
 
+void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
+{
+    (void)xTask;
+    taskDISABLE_INTERRUPTS();
+    PC -> DOUT &= ~(0x01UL << 12); /* Solid LED ON (active-low) */
+    UART1_SendString("\r\nSTACK OVERFLOW: ");
+    UART1_SendString(pcTaskName);
+    UART1_SendString("\r\n");
+    for (;;)
+    {
+    }
+}
+
+void vApplicationMallocFailedHook(void)
+{
+    taskDISABLE_INTERRUPTS();
+    PC -> DOUT &= ~(0x01UL << 12); /* Solid LED ON (active-low) */
+    UART1_SendString("\r\nMALLOC FAILED!\r\n");
+    for (;;)
+    {
+    }
+}
+
+#if (DEMO_MODE == 0)
 void TMR0_IRQHandler()
 {
     BaseType_t xHighPriorityTaskWoken = pdFALSE;
@@ -201,6 +234,52 @@ void MonitorTask(void * pvParameters)
         }
     }
 }
+#elif (DEMO_MODE == 1)
+static void RecurseAndSwitch(uint32_t depth)
+{
+    volatile uint8_t pad[32];
+    pad[0] = (uint8_t)depth;
+    pad[31] = (uint8_t)depth;
+
+    UART1_SendString("overflow depth=");
+    UART1_SendUInt(depth);
+    UART1_SendString("\r\n");
+
+    vTaskDelay(pdMS_TO_TICKS(100)); /* Context switch checks 0xA5 guard strip */
+    if (depth < 20UL)
+    {
+        RecurseAndSwitch(depth + 1UL);
+    }
+}
+
+void OverflowTask(void *pvParameters)
+{
+    (void)pvParameters;
+    RecurseAndSwitch(1UL);
+    for (;;)
+    {
+    }
+}
+#elif (DEMO_MODE == 2)
+void MallocTestTask(void *pvParameters)
+{
+    (void)pvParameters;
+    uint32_t block = 1UL;
+    for (;;)
+    {
+        UART1_SendString("alloc #");
+        UART1_SendUInt(block);
+        UART1_SendString(" free_before=");
+        UART1_SendUInt((uint32_t)xPortGetFreeHeapSize());
+        UART1_SendString(" B\r\n");
+        block++;
+
+        void *p = pvPortMalloc(512U);
+        (void)p;
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+#endif
 
 
 int main()
@@ -209,10 +288,17 @@ int main()
     SYS_Clock_Init();
     GPIO_Init();
     UART1_Init();
-    UART1_SendString("Chunk 6.1 boot\r\n");
 
-    //Create Monitor Task
-    xTaskCreate(MonitorTask,"MonitorTask",128,NULL,1,&xMonitorTask);
+#if (DEMO_MODE == 0)
+    UART1_SendString("Chunk 6.1 boot (DEMO_MODE=0 monitor)\r\n");
+    xTaskCreate(MonitorTask, "MonitorTask", 128, NULL, 1, &xMonitorTask);
+#elif (DEMO_MODE == 1)
+    UART1_SendString("Chunk 6.1 boot (DEMO_MODE=1 stack overflow)\r\n");
+    xTaskCreate(OverflowTask, "OverflowTask", 64, NULL, 2, NULL);
+#elif (DEMO_MODE == 2)
+    UART1_SendString("Chunk 6.1 boot (DEMO_MODE=2 malloc fail)\r\n");
+    xTaskCreate(MallocTestTask, "MallocTest", 128, NULL, 2, NULL);
+#endif
     
     //Start Scheduler
     vTaskStartScheduler();
