@@ -1,6 +1,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "FreeRTOS.h"
+#include "task.h"
+
 void *memset(void *dst, int c, size_t n)
 {
     uint8_t *d = (uint8_t *)dst;
@@ -65,3 +68,26 @@ size_t strlen(const char *s)
     }
     return len;
 }
+
+#if ( configCHECK_FOR_STACK_OVERFLOW > 0 )
+__attribute__((weak)) void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
+{
+    (void)xTask;
+    (void)pcTaskName;
+
+    taskDISABLE_INTERRUPTS();
+    for (;;)
+    {
+    }
+}
+#endif
+
+#if ( configUSE_MALLOC_FAILED_HOOK == 1 )
+__attribute__((weak)) void vApplicationMallocFailedHook(void)
+{
+    taskDISABLE_INTERRUPTS();
+    for (;;)
+    {
+    }
+}
+#endif

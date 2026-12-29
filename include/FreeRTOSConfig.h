@@ -18,14 +18,15 @@
  * to prevent priority inversion when tasks share resources. */
 #define configUSE_MUTEXES                       1
 
-/* Hooks & debug checks (expanded in later chunks) */
+/* Hooks & debug checks */
 #define configUSE_IDLE_HOOK                     0
 #define configUSE_TICK_HOOK                     0
-#define configUSE_MALLOC_FAILED_HOOK            0
-#define configCHECK_FOR_STACK_OVERFLOW          0
+#define configUSE_MALLOC_FAILED_HOOK            1
+#define configCHECK_FOR_STACK_OVERFLOW          2
 
 /* API inclusions */
 #define INCLUDE_vTaskDelay                      1
 #define INCLUDE_xTaskDelayUntil                 1
+#define INCLUDE_uxTaskGetStackHighWaterMark     1
 
 #endif /* FREERTOS_CONFIG_H */
