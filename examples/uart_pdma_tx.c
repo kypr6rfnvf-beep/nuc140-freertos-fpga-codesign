@@ -54,6 +54,9 @@ void GPIO_Init()
     //Configure PC.12 as Push Pull Output Mode
     PC -> PMD = (PC -> PMD & ~(0x03UL << 24)) | (0x01UL << 24);
 
+    //Start active-low LED OFF
+    PC -> DOUT |= (0x01UL << 12);
+
     //Lock System Registers
     SYS -> REGWRPROT = 0x00;
 }
@@ -83,7 +86,7 @@ void UART1_Init()
     //Reset RX and TX Buffers
     UART1 -> FCR = (0x03UL << 1);
 
-    //Configure LCR as 1 stop + 8 Data bits + 1 stop
+    //Configure LCR as 8 data bits, no parity, 1 stop bit (8N1)
     UART1 -> LCR = (0x03UL << 0);
 
     //Configure Baud Rate for 115200
@@ -99,7 +102,7 @@ void UART1_SendChar(uint8_t ch)
 }
 
 
-void UART1_SendString(char *str)
+void UART1_SendString(const char *str)
 {
     while(*str != '\0')
     {
@@ -111,20 +114,22 @@ void UART1_SendString(char *str)
 void FormatData(uint16_t val)
 {
     char buf[12];
-    uint8_t idx = 11;
-    buf[idx] = '\0';
+    uint8_t pos = 11;
+    buf[pos] = '\0';
     if(val == 0)
     {
-        UART1_SendChar('0');
+        UART1_SendString("0\r\n");
         return;
     }
-    else
+
+    while(val > 0U && pos > 0U)
     {
-        idx --;
-        buf[idx] = (char)('0' + val % 10U);
-        val = val / 10;
+        pos --;
+        buf[pos] = (char)('0' + val % 10U);
+        val = val / 10U;
     }
-    UART1_SendString(&buf[idx]);
+    UART1_SendString(&buf[pos]);
+    UART1_SendString("\r\n");
 }
 
 void TMR0_IRQHandler()
@@ -193,7 +198,9 @@ void streamTask(void * pvParamters)
         if(ulTaskNotifyTake(pdTRUE,portMAX_DELAY))
         {
             uint16_t val = sine_lut[idx];
+            idx = (idx + 1U) % 16U;
             FormatData(val);
+            PC -> DOUT ^= (0x01UL << 12);
         }
     }
 
