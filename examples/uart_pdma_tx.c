@@ -1,6 +1,17 @@
 #include "NUC100Series.h"
 #include "FreeRTOS.h"
-#include "system_NUC100Series.h"
+#include "portmacro.h"
+#include "task.h"
+
+static TaskHandle_t xStreamTask = NULL;
+
+/* 16-sample synthetic sine wave (12-bit range: 1..4095, midpoint 2048) */
+static const uint16_t sine_lut[16] = {
+    2048, 2831, 3495, 3939, 4095, 3939, 3495, 2831,
+    2048, 1265,  601,  157,    1,  157,  601, 1265
+};
+
+static uint8_t idx = 0;
 
 void SYS_Clock_Init()
 {
@@ -55,17 +66,149 @@ void UART1_Init()
     SYS -> REGWRPROT = 0x88;
 
     //Enable the UART1 Gate Clock Source
-    
+    CLK -> APBCLK |= (0x01UL << 17);
+
+    //Set the Core Clock as the UART1 Clock Source
+    CLK -> CLKSEL1 = (CLK -> CLKSEL1 & ~(0x03UL << 24)) | (0x01UL << 24);
+
+    //Configure Clock Division as 1
+    CLK -> CLKDIV &= ~(0x0FUL << 8);
+
+    //Configure PB.4 and PB.5 as Alternate Function pin
+    SYS -> GPB_MFP |= (0x03UL << 4);
 
     //Lock System Registers
     SYS -> REGWRPROT = 0x00;
+
+    //Reset RX and TX Buffers
+    UART1 -> FCR = (0x03UL << 1);
+
+    //Configure LCR as 1 stop + 8 Data bits + 1 stop
+    UART1 -> LCR = (0x03UL << 0);
+
+    //Configure Baud Rate for 115200
+    UART1 -> BAUD = 24UL;
 }
+
+//polling
+
+void UART1_SendChar(uint8_t ch)
+{
+    while(UART1 -> FSR & (0x01UL << 23));
+    UART1 -> THR = ch;
+}
+
+
+void UART1_SendString(char *str)
+{
+    while(*str != '\0')
+    {
+        UART1_SendChar((uint8_t) *str);
+        str ++;
+    }
+}
+
+void FormatData(uint16_t val)
+{
+    char buf[12];
+    uint8_t idx = 11;
+    buf[idx] = '\0';
+    if(val == 0)
+    {
+        UART1_SendChar('0');
+        return;
+    }
+    else
+    {
+        idx --;
+        buf[idx] = (char)('0' + val % 10U);
+        val = val / 10;
+    }
+    UART1_SendString(&buf[idx]);
+}
+
+void TMR0_IRQHandler()
+{
+    if(TIMER0 -> TISR & (0x01UL << 0))
+    {
+        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+
+        // Clear Timer0 compare-match interrupt flag (write-1-to-clear)
+        TIMER0 -> TISR = (0x01UL << 0);
+
+        if(xStreamTask != NULL)
+        {
+            vTaskNotifyGiveFromISR(xStreamTask, &xHigherPriorityTaskWoken);
+            portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+        }
+    }
+}
+
+void Timer0_Init()
+{
+    //Unlock System Registers
+    SYS -> REGWRPROT = 0x59;
+    SYS -> REGWRPROT = 0x16;
+    SYS -> REGWRPROT = 0x88;
+
+    //Enable Timer Gate Clock
+    CLK -> APBCLK |= (0x01UL << 2);
+
+    //Select HCLK (48 MHz PLL) as Timer0 clock source
+    CLK -> CLKSEL1 = (CLK -> CLKSEL1 & ~(0x07UL << 8)) | (0x02UL << 8);
+
+    //Lock System Registers
+    SYS -> REGWRPROT = 0x00;
+
+    //Clear the Stale Interrupt flag
+    TIMER0 -> TISR = (0x01UL << 0);
+
+    //Reset the counter register and Pre Scale register
+    TIMER0 -> TCSR = (0x01UL << 26);
+    while(TIMER0 -> TCSR & (0x01UL << 26));
+
+    // Compare value = 100,000 ticks at 1 MHz -> interrupt every 100 ms (10 Hz)
+    TIMER0 -> TCMPR = 100000UL;
+
+    /*
+     * 1. Prescaler = 47 -> 48 MHz / (47 + 1) = 1 MHz timer tick
+     * 2. MODE[28:27] = 01 (Periodic Mode), IE (bit 29) = 1 (Interrupt Enable)
+     */
+    TIMER0 -> TCSR = (47UL << 0) | (0x01UL << 29) | (0x01UL << 27);
+
+    // Enable Timer0 interrupt in NVIC and start counting (CEN, bit 30)
+    NVIC_ClearPendingIRQ(TMR0_IRQn);
+    NVIC_SetPriority(TMR0_IRQn, 1);
+    NVIC_EnableIRQ(TMR0_IRQn);
+
+    TIMER0 -> TCSR |= (0x01UL << 30);
+}
+
+void streamTask(void * pvParamters)
+{
+    Timer0_Init();
+    (void) pvParamters;
+    for(;;)
+    {
+        if(ulTaskNotifyTake(pdTRUE,portMAX_DELAY))
+        {
+            uint16_t val = sine_lut[idx];
+            FormatData(val);
+        }
+    }
+
+}
+
 
 int main()
 {
     SYS_Clock_Init();
     GPIO_Init();
     UART1_Init();
+
+    xTaskCreate(streamTask,"streamTask",128,NULL,1,&xStreamTask);
+    vTaskStartScheduler();
+
     while(1)
     {
 
